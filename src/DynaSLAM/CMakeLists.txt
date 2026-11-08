@@ -43,9 +43,9 @@ endif()
 MESSAGE("OPENCV VERSION:")
 MESSAGE(${OpenCV_VERSION})
 
-option(DYNA_SLAM_WITH_MASKRCNN "Build Mask R-CNN segmentation support (requires Python3 + NumPy C-API)" OFF)
+option(DYNA_SLAM_WITH_MASKRCNN "Build Mask R-CNN segmentation support (requires Python3 + NumPy C-API)" ON)
 if(DYNA_SLAM_WITH_MASKRCNN)
-    find_package(Python3 REQUIRED COMPONENTS Development NumPy)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter Development NumPy)
     message("PYTHON3 INCLUDE DIRS: " ${Python3_INCLUDE_DIRS})
     message("PYTHON3 LIBRARIES: " ${Python3_LIBRARIES})
     message("PYTHON3 NUMPY INCLUDE DIRS: " ${Python3_NumPy_INCLUDE_DIRS})
@@ -123,6 +123,19 @@ ${Boost_LIBRARIES}
 if(DYNA_SLAM_WITH_MASKRCNN)
     target_link_libraries(${PROJECT_NAME} ${Python3_LIBRARIES})
     target_compile_definitions(${PROJECT_NAME} PUBLIC DYNA_SLAM_WITH_MASKRCNN=1)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        DYNA_SLAM_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+        DYNA_SLAM_PYTHON_EXECUTABLE="${Python3_EXECUTABLE}")
+    option(DYNA_SLAM_BUILD_TESTS "Build Python/OpenCV conversion regression tests" OFF)
+    if(DYNA_SLAM_BUILD_TESTS)
+        enable_testing()
+        add_executable(test_numpy_conversion tests/test_conversion.cc src/Conversion.cc)
+        target_link_libraries(test_numpy_conversion ${OpenCV_LIBS} ${Python3_LIBRARIES})
+        add_test(NAME numpy_conversion COMMAND test_numpy_conversion)
+        add_executable(test_masknet tests/test_masknet.cc)
+        target_link_libraries(test_masknet ${PROJECT_NAME})
+        add_test(NAME masknet_bridge COMMAND test_masknet ${PROJECT_SOURCE_DIR}/tests/MaskSettings.yaml)
+    endif()
 endif()
 
 # Build examples
@@ -133,11 +146,20 @@ add_executable(rgbd_tum
 Examples/RGB-D/rgbd_tum.cc)
 target_link_libraries(rgbd_tum ${PROJECT_NAME})
 
+# Reuse the original pipeline; only the Viewer constructor argument differs.
+add_executable(rgbd_tum_headless Examples/RGB-D/rgbd_tum.cc)
+target_compile_definitions(rgbd_tum_headless PRIVATE DYNA_SLAM_HEADLESS=1)
+target_link_libraries(rgbd_tum_headless ${PROJECT_NAME})
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Stereo)
 
 add_executable(stereo_kitti
 Examples/Stereo/stereo_kitti.cc)
 target_link_libraries(stereo_kitti ${PROJECT_NAME})
+
+add_executable(stereo_kitti_headless Examples/Stereo/stereo_kitti.cc)
+target_compile_definitions(stereo_kitti_headless PRIVATE DYNA_SLAM_HEADLESS=1)
+target_link_libraries(stereo_kitti_headless ${PROJECT_NAME})
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Monocular)
 

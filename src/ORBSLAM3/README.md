@@ -1,5 +1,12 @@
 # ORB-SLAM3
 
+For this checkout, run `BUILD_JOBS=2 bash src/ORBSLAM3/build.sh` from the SLAM
+project root. The helper builds the current RGB-D and KITTI stereo entries in
+`build_ubuntu2004`, discovers the local Pangolin prefix, and runs the rectified
+KITTI settings regression tests. See the [current build and run instructions](../../scripts/README.md#12-orb-slam3重新编译与-kitti-双目运行).
+The KITTI entry opens the Viewer and accepts three positional paths; the RGB-D
+entry additionally supports `--no-viewer`.
+
 ### V1.0, December 22th, 2021
 **Authors:** Carlos Campos, Richard Elvira, Juan J. Gómez Rodríguez, [José M. M. Montiel](http://webdiis.unizar.es/~josemari/), [Juan D. Tardos](http://webdiis.unizar.es/~jdtardos/).
 

@@ -30,10 +30,10 @@ namespace DynaSLAM
 
 class SegmentDynObject{
 private:
-	NDArrayConverter *cvt; 	/*!< Converter to NumPy Array from cv::Mat */
-	PyObject *py_module; 	/*!< Module of python where the Mask algorithm is implemented */
-	PyObject *py_class; 	/*!< Class to be instanced */
-	PyObject *net; 			/*!< Instance of the class */
+	NDArrayConverter *cvt = nullptr;
+	PyObject *py_module = nullptr;
+	PyObject *py_class = nullptr;
+	PyObject *net = nullptr;
 	std::string py_path; 	/*!< Path to be included to the environment variable PYTHONPATH */
 	std::string module_name; /*!< Detailed description after the member */
 	std::string class_name; /*!< Detailed description after the member */

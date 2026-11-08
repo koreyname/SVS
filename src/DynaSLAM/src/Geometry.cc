@@ -34,6 +34,8 @@ void Geometry::GeometricModelCorrection(const ORB_SLAM2::Frame &currentFrame,
     else if (mDB.mNumElem >= ELEM_INITIAL_MAP){
         vector<ORB_SLAM2::Frame> vRefFrames = GetRefFrames(currentFrame);
         vector<DynKeyPoint> vDynPoints = ExtractDynPoints(vRefFrames,currentFrame);
+        std::cout << "[DynaSLAM] Geometry correction: reference frames=" << vRefFrames.size()
+                  << ", dynamic points=" << vDynPoints.size() << std::endl;
         if(vDynPoints.empty())
             return;
         mask = DepthRegionGrowing(vDynPoints,imDepth);
@@ -51,6 +53,9 @@ void Geometry::GeometricModelUpdateDB(const ORB_SLAM2::Frame &currentFrame){
     if (currentFrame.mIsKeyFrame)
     {
         mDB.InsertFrame2DB(currentFrame);
+        if(mDB.mNumElem == ELEM_INITIAL_MAP)
+            std::cout << "[DynaSLAM] Geometry reference database ready: "
+                      << mDB.mNumElem << " keyframes." << std::endl;
     }
 }
 

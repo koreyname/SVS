@@ -50,7 +50,6 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
     "This program comes with ABSOLUTELY NO WARRANTY;" << endl  <<
     "This is free software, and you are welcome to redistribute it" << endl <<
     "under certain conditions. See LICENSE.txt." << endl << endl;
-    cout << "Modify By Korey (2026-01-05)" << endl;
 
     cout << "Input sensor was set to: ";
 
@@ -191,6 +190,12 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
     cout << "Seq. Name: " << strSequence << endl;
     mpTracker = new Tracking(this, mpVocabulary, mpFrameDrawer, mpMapDrawer,
                              mpAtlas, mpKeyFrameDatabase, strSettingsFile, mSensor, settings_, strSequence);
+
+    // Report the configuration actually loaded by Tracking.
+    if(GetPatchDefenseConfig().use_patch_defense)
+        cout << "ORB-SLAM3 Version:SVS CopyRight(C) 2026 Korey,Chongqing University of Posts and Telecommunications." << endl;
+    else
+        cout << "SVS defense is disabled; running the original ORB-SLAM3 pipeline." << endl;
 
     //Initialize the Local Mapping thread and launch
     mpLocalMapper = new LocalMapping(this, mpAtlas, mSensor==MONOCULAR || mSensor==IMU_MONOCULAR,

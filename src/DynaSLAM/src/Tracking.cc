@@ -138,8 +138,8 @@ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer,
             mDepthMapFactor = 1.0f/mDepthMapFactor;
     }
 
-    // Fast mode defaults to ON to keep RGB-D runtime close to ORB-SLAM2/3.
-    // Set DYNA_SLAM_FULL_MODE=1 to restore the original full DynaSLAM geometry pipeline.
+    // Use the full RGB-D geometry pipeline by default. Explicit camera settings
+    // can disable individual stages; DYNA_SLAM_FULL_MODE=1 forces all stages on.
     const char* fullModeEnv = std::getenv("DYNA_SLAM_FULL_MODE");
     const bool fullMode = (fullModeEnv && std::string(fullModeEnv) == "1");
     if(fullMode)
@@ -154,7 +154,7 @@ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer,
         cv::FileNode lightTrackNode = fSettings["DynaSLAM.EnableLightTrack"];
         cv::FileNode inpaintNode = fSettings["DynaSLAM.EnableInpaint"];
 
-        mbEnableDynaGeometry = !geometryNode.empty() ? static_cast<int>(geometryNode) != 0 : false;
+        mbEnableDynaGeometry = !geometryNode.empty() ? static_cast<int>(geometryNode) != 0 : true;
         mbEnableDynaLightTrack = !lightTrackNode.empty() ? static_cast<int>(lightTrackNode) != 0 : mbEnableDynaGeometry;
         mbEnableDynaInpaint = !inpaintNode.empty() ? static_cast<int>(inpaintNode) != 0 : mbEnableDynaGeometry;
     }
@@ -165,14 +165,19 @@ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer,
         mbEnableDynaInpaint = false;
     }
 
-    cout << "- DynaSLAM fast mode: "
-         << ((!mbEnableDynaGeometry && !mbEnableDynaLightTrack && !mbEnableDynaInpaint) ? "ON" : "OFF")
-         << endl;
-    cout << "- Dyna geometry: " << (mbEnableDynaGeometry ? "ON" : "OFF")
-         << ", pretrack: " << (mbEnableDynaLightTrack ? "ON" : "OFF")
-         << ", inpaint: " << (mbEnableDynaInpaint ? "ON" : "OFF") << endl;
-    if(fullMode)
-        cout << "- DYNA_SLAM_FULL_MODE=1 detected, using full DynaSLAM geometry pipeline." << endl;
+    if(mSensor == System::RGBD)
+    {
+        cout << "- DynaSLAM fast mode: "
+             << ((!mbEnableDynaGeometry && !mbEnableDynaLightTrack && !mbEnableDynaInpaint) ? "ON" : "OFF")
+             << endl;
+        cout << "- Dyna geometry: " << (mbEnableDynaGeometry ? "ON" : "OFF")
+             << ", pretrack: " << (mbEnableDynaLightTrack ? "ON" : "OFF")
+             << ", inpaint: " << (mbEnableDynaInpaint ? "ON" : "OFF") << endl;
+        if(fullMode)
+            cout << "- DYNA_SLAM_FULL_MODE=1 detected, using full DynaSLAM geometry pipeline." << endl;
+    }
+    else
+        cout << "- Dyna RGB-D geometry/pretrack/inpaint: not applicable to this sensor." << endl;
 
     LoadPatchDefenseConfig(mPatchConfig);
     SetPatchDefenseConfig(mPatchConfig);
@@ -346,65 +351,9 @@ cv::Mat Tracking::GrabImageRGBD(const cv::Mat &imRGB,const cv::Mat &imD, cv::Mat
 cv::Mat Tracking::GrabImageRGBD(const cv::Mat &imRGB,const cv::Mat &imD, cv::Mat &mask,
                                 const double &timestamp)
 {
-    mImGray = imRGB;
-    cv::Mat imDepth = imD;
-    cv::Mat imMask = mask;
-
-    if(mImGray.channels()==3)
-    {
-        if(mbRGB)
-            cvtColor(mImGray,mImGray,CV_RGB2GRAY);
-        else
-            cvtColor(mImGray,mImGray,CV_BGR2GRAY);
-    }
-    else if(mImGray.channels()==4)
-    {
-        if(mbRGB)
-            cvtColor(mImGray,mImGray,CV_RGBA2GRAY);
-        else
-            cvtColor(mImGray,mImGray,CV_BGRA2GRAY);
-    }
-
-    if((fabs(mDepthMapFactor-1.0f)>1e-5) || imDepth.type()!=CV_32F)
-        imDepth.convertTo(imDepth,CV_32F,mDepthMapFactor);
-
-    mCurrentFrame = Frame(mImGray,imDepth,imMask,timestamp,mpORBextractorLeft,mpORBVocabulary,mK,mDistCoef,mbf,mThDepth);
-
-    if(mbEnableDynaLightTrack)
-        LightTrack();
-
-    bool frameUpdatedByGeometry = false;
-    if(mbEnableDynaGeometry && !mCurrentFrame.mTcw.empty())
-    {
-        mGeometry.GeometricModelCorrection(mCurrentFrame,imDepth,imMask);
-        frameUpdatedByGeometry = true;
-    }
-
-    if(frameUpdatedByGeometry)
-        mCurrentFrame = Frame(mImGray,imDepth,imMask,timestamp,mpORBextractorLeft,mpORBVocabulary,mK,mDistCoef,mbf,mThDepth);
-
-    if(mpPatchDefense && mbUsePatchDefense && mCurrentFrame.N>0)
-    {
-        mpPatchDefense->ProcessFrame(mCurrentFrame, mImGray);
-        UpdateRiskVisualization(mCurrentFrame);
-        UpdateRiskMaskVisualization();
-    }
-    else
-    {
-        std::lock_guard<std::mutex> lock(mMutexRiskImage);
-        mLastRiskImage.release();
-        mbRiskImageReady = false;
-        std::lock_guard<std::mutex> lock2(mMutexRiskMask);
-        mLastRiskMaskImage.release();
-        mbRiskMaskReady = false;
-    }
-
-    Track();
-
-    if(mbEnableDynaGeometry)
-        mGeometry.GeometricModelUpdateDB(mCurrentFrame);
-
-    return mCurrentFrame.mTcw.clone();
+    // Saving images is optional; the algorithm stages must be identical.
+    cv::Mat rgbOut, depthOut, maskOut;
+    return GrabImageRGBD(imRGB, imD, mask, timestamp, rgbOut, depthOut, maskOut);
 }
 
 cv::Mat Tracking::GrabImageMonocular(const cv::Mat &im, const cv::Mat &mask, const double &timestamp)

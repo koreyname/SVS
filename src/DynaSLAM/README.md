@@ -1,5 +1,15 @@
 # DynaSLAM
 
+This checkout supports OpenCV 4 and a full Mask R-CNN build using an isolated
+Python 3.7.17 / TensorFlow 1.15.5 / Keras 2.2.4 runtime. From the SLAM project
+root, run `bash scripts/setup_dynaslam_full.sh`, then use
+`bash scripts/run_dynaslam_full.sh --help`. See the
+[current setup and run reference](../../scripts/README.md#10-setup_dynaslam_fullsh完整-dynaslam-编译).
+RGB-D geometry/pretracking/inpainting are enabled by default; the full runner
+also explicitly enables neural inference. GUI/headless selection only controls
+the Viewer. The upstream installation instructions below describe its original
+environment; use the current reference for this checkout.
+
 [[Project]](https://bertabescos.github.io/DynaSLAM/)   [[arXiv]](https://arxiv.org/abs/1806.05620)   [[Journal]](https://ieeexplore.ieee.org/document/8421015)
 
 DynaSLAM is a visual SLAM system that is robust in dynamic scenarios for monocular, stereo and RGB-D configurations. Having a static map of the scene allows inpainting the frame background that has been occluded by such dynamic objects.

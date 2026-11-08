@@ -1,15 +1,11 @@
-
-# ============================================================
-# SLAM Git Ignore
-# 只跟踪项目根目录的 src/ 和 .gitignore
-# ============================================================
-
-# 忽略根目录下的所有内容
+# Git allowlist: source, public scripts, README, and runtime parameters.
+# Keep this rule file tracked; all other root paths stay local.
 /*
-
-# 仅允许 src 和 .gitignore
-!/src/
 !/.gitignore
+!/src/
+!/scripts/
+!/README.md
+!/args.yaml
 
 # ============================================================
 # src 内部编译目录

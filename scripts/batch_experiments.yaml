@@ -1,0 +1,97 @@
+# RGB-D / KITTI 批量运行 + TUM / KITTI EVO RMSE + CSV/Excel。
+# 所有相对路径均相对于本文件；GT 与估计轨迹必须匹配 trajectory_format。
+# 先为每个数据集填写 path、gt 和相机配置；未安装的算法将 runs 设为 0。
+# 保留原有实验轮数和独立 batch_args.yaml 模板，不覆盖根 args.yaml。
+# 修改 datasets 及各算法 runs 即可；0 表示不运行该组合。
+output_dir: ../result/batch_rgbd
+args_yaml: batch_args.yaml  # 从项目 args_bask.yaml 创建的独立模板
+timeout_seconds: 1800
+evo_timeout_seconds: 120
+evo_alignment: se3  # RGB-D 默认不缩放；可改为 sim3
+max_timestamp_difference: 0.02
+# 同一数据分别关闭/开启防御；只需关闭防御时改为 [0]
+defense_modes: [0, 1]
+algorithms:
+  #=========================================================================#
+  ORBSLAM2:
+    executable:
+      rgbd: ../src/ORBSLAM2/Examples/RGB-D/rgbd_tum_headless
+      kitti: ../src/ORBSLAM2/Examples/Stereo/stereo_kitti_headless
+    vocabulary: ../src/ORBSLAM2/Vocabulary/ORBvoc.txt
+    extra_args: []
+  #=========================================================================#
+  ORBSLAM3:  # SLAM3 的目录及批量算法名为 ORBSLAM3
+    executable:
+      rgbd: ../src/ORBSLAM3/Examples/RGB-D/rgbd_tum
+      kitti: ../src/ORBSLAM3/Examples/Stereo/stereo_kitti
+    vocabulary: ../src/ORBSLAM3/Vocabulary/ORBvoc.txt
+    extra_args: {rgbd: [--no-viewer], kitti: []}
+    # RGB-D 如需可视化，改为 rgbd: []；KITTI 当前固定开启窗口，需有效显示环境。
+    # 重新编译：BUILD_JOBS=2 bash src/ORBSLAM3/build.sh（在项目根目录执行）。
+  #=========================================================================#
+  DynaSLAM:
+    executable:
+      rgbd: ../src/DynaSLAM/Examples/RGB-D/rgbd_tum_headless
+      kitti: ../src/DynaSLAM/Examples/Stereo/stereo_kitti_headless
+      # 如需可视化，把上面对应输入类型的路径替换为：
+      # rgbd: ../src/DynaSLAM/Examples/RGB-D/rgbd_tum
+      # kitti: ../src/DynaSLAM/Examples/Stereo/stereo_kitti
+    vocabulary: ../src/DynaSLAM/Vocabulary/ORBvoc.txt
+    # ON 构建还需提供这个位置参数，才会实际运行 Mask R-CNN。
+    extra_args: [no_save]  # 两种输入均实时推理、不缓存掩码；不要传 --no-viewer
+    # 如需缓存，将上行改为 [masks]；会写入每次 attempt 目录。
+    # RGB-D 如需保存背景修复图像，使用按输入类型配置：
+    # extra_args: {rgbd: [masks, inpaint], kitti: [masks]}
+    env: {DYNA_SLAM_FULL_MODE: "1"}  # 强制开启 RGB-D 几何/预跟踪/背景修复
+    # 先执行 bash scripts/setup_dynaslam_full.sh，构建 Mask R-CNN=ON 版本。
+    # KITTI 双目启用语义分割；多视图 RGB-D 几何/背景修复不适用于双目入口。
+  #=========================================================================#
+# camera 可按算法覆盖；路径相对于本配置文件。
+# RGB-D/TUM 的 path 指向单个序列：直接包含 color/（或 rgb/）、depth/ 和关联文件。
+# 自动按顺序查找 associations_tum.txt、associations.txt、association.txt（四列）。
+# 没有有效关联文件时，用该目录的 rgb.txt / depth.txt 按时间戳配对。
+# 图像目录名由关联文件中的相对路径决定；不在多个序列的外层目录中递归查找。
+datasets:
+  # - path: /path/to/SLAM_dataset/Attack/hallway/01
+  #   input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
+  #   trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
+  #   gt: /path/to/groundtruth/hallway_01.txt  # 手动指定对应格式的相机 GT，只读
+  #   camera:
+  #     ORBSLAM2: ../yaml/robot.yaml
+  #     ORBSLAM3: ../yaml/ORBSLAM3.yaml
+  #     DynaSLAM: ../yaml/robot.yaml
+  #   # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
+  #   runs: {ORBSLAM2: 3, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数
+# KITTI 双目示例（启用前填写真实路径和匹配的相机标定）：
+ - path: /home/korey/my_work/datasets/dataset/sequences/00
+   input_mode: kitti
+   trajectory_format: kitti
+   gt: /home/korey/my_work/datasets/dataset/poses/00.txt
+   scene: kitti_00_clean
+   camera:
+     ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/Stereo/KITTI00-02.yaml
+     ORBSLAM3: /home/korey/my_work/SLAM/src/ORBSLAM3/Examples/Stereo/KITTI00-02.yaml
+   runs: {ORBSLAM2: 3}
+# 增加数据集示例（确认目录存在）：
+#  - path: /path/to/SLAM_dataset/Origin/hallway/01
+#    gt: /path/to/groundtruth/hallway_01.txt
+#    camera:
+#      ORBSLAM2: ../yaml/robot.yaml
+#      ORBSLAM3: ../yaml/ORBSLAM3.yaml
+#      DynaSLAM: ../yaml/robot.yaml
+#    runs: {ORBSLAM2: 5, ORBSLAM3: 2, DynaSLAM: 0}
+
+# KITTI 双目示例（启用前填写真实路径和匹配的相机标定）：
+#  - path: /path/to/dataset/sequences/04
+#    input_mode: kitti
+#    trajectory_format: kitti
+#    gt: /path/to/dataset/poses/04.txt
+#    scene: kitti_04_clean
+#    camera:
+#      ORBSLAM2: ../src/ORBSLAM2/Examples/Stereo/KITTI04-12.yaml
+#      ORBSLAM3: ../src/ORBSLAM3/Examples/Stereo/KITTI04-12.yaml
+#    runs: {ORBSLAM2: 3}
+# 如使用 KITTI headless 的八列输出，则改为以下三项并手动提供同时间基准的 TUM GT：
+#    trajectory_format: tum
+#    trajectory_file: CameraTrajectoryTUM.txt
+#    gt: /path/to/kitti_04_gt_tum.txt

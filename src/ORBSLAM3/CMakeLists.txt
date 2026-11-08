@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 2.8)
+cmake_minimum_required(VERSION 3.12)
 project(ORB_SLAM3)
 
 IF(NOT CMAKE_BUILD_TYPE)
@@ -124,10 +124,21 @@ ${OpenCV_LIBS}
 ${EIGEN3_LIBS}
 ${Pangolin_LIBRARIES}
 ${PROJECT_SOURCE_DIR}/Thirdparty/DBoW2/lib/libDBoW2.so
-${PROJECT_SOURCE_DIR}/Thirdparty/g2o/lib/libg2o.so
+g2o
 -lboost_serialization
 -lcrypto
 )
+
+option(ORB_SLAM3_BUILD_TESTS "Build settings regression tests" OFF)
+if(ORB_SLAM3_BUILD_TESTS)
+    enable_testing()
+    add_executable(test_kitti_settings tests/test_kitti_settings.cc)
+    target_link_libraries(test_kitti_settings ${PROJECT_NAME})
+    foreach(kitti_camera KITTI00-02 KITTI03 KITTI04-12)
+        add_test(NAME settings_${kitti_camera} COMMAND test_kitti_settings
+            ${PROJECT_SOURCE_DIR}/Examples/Stereo/${kitti_camera}.yaml)
+    endforeach()
+endif()
 
 # If RealSense SDK is found the library is added and its examples compiled
 if(realsense2_FOUND)

@@ -44,6 +44,7 @@ void HandleSignal(int /*signum*/)
 }
 
 int main(int argc, char **argv)
+try
 {
 #ifndef DYNA_SLAM_WITH_MASKRCNN
     if(argc == 6 || argc == 7)
@@ -56,7 +57,7 @@ int main(int argc, char **argv)
 
     if(argc != 5 && argc != 6 && argc != 7)
     {
-        cerr << endl << "Usage: ./rgbd_tum path_to_vocabulary path_to_settings path_to_sequence path_to_association (path_to_masks) (path_to_output)" << endl;
+        cerr << endl << "Usage: " << argv[0] << " path_to_vocabulary path_to_settings path_to_sequence path_to_association (path_to_masks) (path_to_output)" << endl;
         return 1;
     }
 
@@ -97,7 +98,12 @@ int main(int argc, char **argv)
 #endif
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
-    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::RGBD,true);
+#ifdef DYNA_SLAM_HEADLESS
+    const bool useViewer = false;
+#else
+    const bool useViewer = true;
+#endif
+    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::RGBD,useViewer);
 
     // Vector for tracking time statistics
     vector<float> vTimesTrack;
@@ -158,12 +164,13 @@ int main(int argc, char **argv)
 #endif
 
         // Segment out the images
-        cv::Mat mask = cv::Mat::ones(480,640,CV_8U);
+        cv::Mat mask = cv::Mat::ones(imRGB.size(),CV_8U);
 #ifdef DYNA_SLAM_WITH_MASKRCNN
         if (argc == 6 || argc == 7)
         {
             cv::Mat maskRCNN;
-            maskRCNN = MaskNet->GetSegmentation(imRGB,string(argv[5]),vstrImageFilenamesRGB[ni].replace(0,4,""));
+            maskRCNN = MaskNet->GetSegmentation(imRGB,string(argv[5]),
+                    vstrImageFilenamesRGB[ni].substr(vstrImageFilenamesRGB[ni].find_last_of('/') + 1));
             cv::Mat maskRCNNdil = maskRCNN.clone();
             cv::dilate(maskRCNN,maskRCNNdil, kernel);
             mask = mask - maskRCNNdil;
@@ -182,10 +189,11 @@ int main(int argc, char **argv)
 
         if (argc == 7)
         {
-            cv::imwrite(string(argv[6]) + "/rgb/" + vstrImageFilenamesRGB[ni],imRGBOut);
-            vstrImageFilenamesD[ni].replace(0,6,"");
-            cv::imwrite(string(argv[6]) + "/depth/" + vstrImageFilenamesD[ni],imDOut);
-            cv::imwrite(string(argv[6]) + "/mask/" + vstrImageFilenamesRGB[ni],maskOut);
+            const string rgbName = vstrImageFilenamesRGB[ni].substr(vstrImageFilenamesRGB[ni].find_last_of('/') + 1);
+            const string depthName = vstrImageFilenamesD[ni].substr(vstrImageFilenamesD[ni].find_last_of('/') + 1);
+            cv::imwrite(string(argv[6]) + "/rgb/" + rgbName,imRGBOut);
+            cv::imwrite(string(argv[6]) + "/depth/" + depthName,imDOut);
+            cv::imwrite(string(argv[6]) + "/mask/" + rgbName,maskOut);
         }
 
         double ttrack= std::chrono::duration_cast<std::chrono::duration<double> >(t2 - t1).count();
@@ -230,6 +238,12 @@ int main(int argc, char **argv)
 #endif
 
     return 0;
+}
+
+catch(const std::exception& error)
+{
+    cerr << "DynaSLAM failed: " << error.what() << endl;
+    return 1;
 }
 
 void LoadImages(const string &strAssociationFilename, vector<string> &vstrImageFilenamesRGB,

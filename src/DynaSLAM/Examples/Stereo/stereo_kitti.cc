@@ -27,6 +27,7 @@ void LoadImages(const string &strPathToSequence, vector<string> &vstrImageLeft,
                 vector<string> &vstrImageRight, vector<double> &vTimestamps);
 
 int main(int argc, char **argv)
+try
 {
 #ifndef DYNA_SLAM_WITH_MASKRCNN
     if(argc == 5)
@@ -39,7 +40,7 @@ int main(int argc, char **argv)
 
     if(argc != 4  && argc != 5)
     {
-        cerr << endl << "Usage: ./stereo_kitti path_to_vocabulary path_to_settings path_to_sequence (path_to_masks)" << endl;
+        cerr << endl << "Usage: " << argv[0] << " path_to_vocabulary path_to_settings path_to_sequence (path_to_masks)" << endl;
         return 1;
     }
 
@@ -53,16 +54,20 @@ int main(int argc, char **argv)
 
     // Initialize Mask R-CNN
 #ifdef DYNA_SLAM_WITH_MASKRCNN
-    cout << "Loading Mask R-CNN. This could take a while..." << endl;
-    DynaSLAM::SegmentDynObject *MaskNet;
+    DynaSLAM::SegmentDynObject *MaskNet = nullptr;
     if (argc==5){
+         cout << "Loading Mask R-CNN. This could take a while..." << endl;
          MaskNet = new DynaSLAM::SegmentDynObject();
     }
-    cout << "Mask net loaded!" << endl;
 #endif
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
-    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::STEREO,true);
+#ifdef DYNA_SLAM_HEADLESS
+    const bool useViewer = false;
+#else
+    const bool useViewer = true;
+#endif
+    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::STEREO,useViewer);
 
     // Vector for tracking time statistics
     vector<float> vTimesTrack;
@@ -110,10 +115,13 @@ int main(int argc, char **argv)
 #ifdef DYNA_SLAM_WITH_MASKRCNN
         if (argc == 5){
             cv::Mat maskLeftRCNN, maskRightRCNN;
-            maskLeftRCNN = MaskNet->GetSegmentation(imLeft, string(argv[4])+"/imLeft",
-                    vstrImageLeft[ni].replace(vstrImageLeft[ni].begin(), vstrImageLeft[ni].end() - 10,""));
-            maskRightRCNN = MaskNet->GetSegmentation(imRight, string(argv[4])+"/imRight",
-                    vstrImageRight[ni].replace(vstrImageRight[ni].begin(), vstrImageRight[ni].end() - 10,""));
+            const string maskRoot(argv[4]);
+            maskLeftRCNN = MaskNet->GetSegmentation(imLeft,
+                    maskRoot == "no_save" ? maskRoot : maskRoot + "/imLeft",
+                    vstrImageLeft[ni].substr(vstrImageLeft[ni].find_last_of('/') + 1));
+            maskRightRCNN = MaskNet->GetSegmentation(imRight,
+                    maskRoot == "no_save" ? maskRoot : maskRoot + "/imRight",
+                    vstrImageRight[ni].substr(vstrImageRight[ni].find_last_of('/') + 1));
             cv::Mat maskLeftRCNNdil = maskLeftRCNN.clone();
             cv::dilate(maskLeftRCNN, maskLeftRCNNdil, kernel);
             maskLeft = maskLeft - maskLeftRCNNdil;
@@ -164,7 +172,17 @@ int main(int argc, char **argv)
     // Save camera trajectory
     SLAM.SaveTrajectoryKITTI("CameraTrajectory.txt");
 
+#ifdef DYNA_SLAM_WITH_MASKRCNN
+    delete MaskNet;
+#endif
+
     return 0;
+}
+
+catch(const std::exception& error)
+{
+    cerr << "DynaSLAM failed: " << error.what() << endl;
+    return 1;
 }
 
 void LoadImages(const string &strPathToSequence, vector<string> &vstrImageLeft,
