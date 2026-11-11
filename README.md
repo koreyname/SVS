@@ -450,7 +450,7 @@ Choose the reader by the actual saved format, following [evo's format specificat
 
 ### evo Commands
 
-The following CLI examples were checked against the repository's saver/runner code and evo's [APE](https://github.com/MichaelGrupp/evo/blob/v1.30.0/evo/main_ape_parser.py) / [RPE](https://github.com/MichaelGrupp/evo/blob/v1.30.0/evo/main_rpe_parser.py) argument definitions. They were **not executed for this documentation update**, and the migration record reports ATE/RPE as not run. Use an evaluation environment with `evo_ape` and `evo_rpe` on `PATH`; evo is separate from the C++ build and the single-run Python dependencies. For Ubuntu's Python 3.8, evo [v1.30.0 declares Python >=3.8 support](https://github.com/MichaelGrupp/evo/blob/v1.30.0/pyproject.toml); dependency installation/resolution was not verified here.
+The following CLI examples were checked against the repository's saver/runner code and evo's [APE](https://github.com/MichaelGrupp/evo/blob/v1.30.0/evo/main_ape_parser.py) / [RPE](https://github.com/MichaelGrupp/evo/blob/v1.30.0/evo/main_rpe_parser.py) argument definitions. The project-local `.venv-eval` provides evo 1.30.0, NumPy, PyYAML, and openpyxl from [batch_requirements.txt](scripts/batch_requirements.txt). The batch shell entry automatically selects this environment unless `PYTHON_BIN` is supplied; for the direct CLI examples below, activate it with `source .venv-eval/bin/activate` first. Installation and dependency consistency were verified on Python 3.8, along with real EVO scoring of synthetic TUM/KITTI trajectories and CSV/Excel export. No full-sequence SLAM accuracy benchmark or RPE evaluation was performed during this dependency setup.
 
 For a full KITTI 04 run with matching full GT:
 

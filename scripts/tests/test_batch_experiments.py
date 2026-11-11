@@ -67,6 +67,8 @@ class ManualGroundTruthTest(unittest.TestCase):
         self.slam_commands = []
         self.estimated_text = TRAJECTORY
         self.estimated_name = 'CameraTrajectory.txt'
+        self.evo_stats = dict(rmse=.25, mean=.2, median=.18, std=.15,
+                              min=.01, max=.5, sse=.1875)
 
     def write_plan(self):
         self.config.write_text(yaml.safe_dump(self.plan))
@@ -85,7 +87,7 @@ class ManualGroundTruthTest(unittest.TestCase):
             self.evo_commands.append(command)
             archive_path = command[command.index('--save_results') + 1]
             with zipfile.ZipFile(archive_path, 'w') as archive:
-                archive.writestr('stats.json', json.dumps(dict(rmse=0.25)))
+                archive.writestr('stats.json', json.dumps(self.evo_stats))
             log.write_text('Synthetic EVO result\n')
         else:
             raise AssertionError(f'Unexpected external process: {command}')
@@ -148,8 +150,12 @@ class ManualGroundTruthTest(unittest.TestCase):
         self.assertEqual(self.run_batch(), 0)
         self.assertEqual(len(self.evo_commands), 1)
         self.assertEqual(self.evo_commands[0][2], str(self.gt))
+        self.assertIn('-a', self.evo_commands[0])
+        self.assertNotIn('-s', self.evo_commands[0])
         result = self.root / 'out/runs/sample/ORBSLAM2/001/defense_0/result.json'
-        self.assertEqual(json.loads(result.read_text())['gt'], str(self.gt))
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['gt'], str(self.gt))
+        self.assertEqual(saved['evo_stats'], self.evo_stats)
         after = {str(path.relative_to(self.dataset)): path.read_bytes()
                  for path in self.dataset.rglob('*') if path.is_file()}
         self.assertEqual(after, before)

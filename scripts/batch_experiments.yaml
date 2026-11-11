@@ -3,11 +3,11 @@
 # 先为每个数据集填写 path、gt 和相机配置；未安装的算法将 runs 设为 0。
 # 保留原有实验轮数和独立 batch_args.yaml 模板，不覆盖根 args.yaml。
 # 修改 datasets 及各算法 runs 即可；0 表示不运行该组合。
-output_dir: ../result/batch_rgbd
+output_dir: ../result/batch_tum
 args_yaml: batch_args.yaml  # 从项目 args_bask.yaml 创建的独立模板
 timeout_seconds: 1800
 evo_timeout_seconds: 120
-evo_alignment: se3  # RGB-D 默认不缩放；可改为 sim3
+evo_alignment: se3  # RGB-D 默认不缩放；可改为 sim3 缩放se3
 max_timestamp_difference: 0.02
 # 同一数据分别关闭/开启防御；只需关闭防御时改为 [0]
 defense_modes: [0, 1]
@@ -52,26 +52,59 @@ algorithms:
 # 没有有效关联文件时，用该目录的 rgb.txt / depth.txt 按时间戳配对。
 # 图像目录名由关联文件中的相对路径决定；不在多个序列的外层目录中递归查找。
 datasets:
-  # - path: /path/to/SLAM_dataset/Attack/hallway/01
-  #   input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
-  #   trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
-  #   gt: /path/to/groundtruth/hallway_01.txt  # 手动指定对应格式的相机 GT，只读
-  #   camera:
-  #     ORBSLAM2: ../yaml/robot.yaml
-  #     ORBSLAM3: ../yaml/ORBSLAM3.yaml
-  #     DynaSLAM: ../yaml/robot.yaml
-  #   # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
-  #   runs: {ORBSLAM2: 3, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_room
+    scene: freiburg1_room_clean
+    input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
+    trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_room/groundtruth.txt  # 手动指定对应格式的相机 GT，只读
+    camera:
+      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/RGB-D/TUM2.yaml
+      ORBSLAM3: ../yaml/ORBSLAM3.yaml
+      DynaSLAM: ../yaml/robot.yaml
+    # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数datasets:
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_nostructure_texture_near_withloop
+    scene: freiburg3_nostructure_texture_clean
+    input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
+    trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_nostructure_texture_near_withloop/groundtruth.txt # 手动指定对应格式的相机 GT，只读
+    camera:
+      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/RGB-D/TUM3.yaml
+      ORBSLAM3: ../yaml/ORBSLAM3.yaml
+      DynaSLAM: ../yaml/robot.yaml
+    # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数datasets:
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_structure_texture_near
+    scene: freiburg3_structure_texture_near_clean
+    input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
+    trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_structure_texture_near/groundtruth.txt # 手动指定对应格式的相机 GT，只读
+    camera:
+      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/RGB-D/TUM3.yaml
+      ORBSLAM3: ../yaml/ORBSLAM3.yaml
+      DynaSLAM: ../yaml/robot.yaml
+    # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数datasets:
 # KITTI 双目示例（启用前填写真实路径和匹配的相机标定）：
- - path: /home/korey/my_work/datasets/dataset/sequences/00
-   input_mode: kitti
-   trajectory_format: kitti
-   gt: /home/korey/my_work/datasets/dataset/poses/00.txt
-   scene: kitti_00_clean
-   camera:
-     ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/Stereo/KITTI00-02.yaml
-     ORBSLAM3: /home/korey/my_work/SLAM/src/ORBSLAM3/Examples/Stereo/KITTI00-02.yaml
-   runs: {ORBSLAM2: 3}
+  - path: /home/korey/my_work/datasets/dataset/sequences/07
+    input_mode: kitti
+    trajectory_format: kitti
+    gt: /home/korey/my_work/datasets/dataset/poses/07.txt
+    scene: kitti_07_clean
+    camera:
+      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/Stereo/KITTI04-12.yaml
+      ORBSLAM3: /home/korey/my_work/SLAM/src/ORBSLAM3/Examples/Stereo/KITTI00-02.yaml
+    runs: {ORBSLAM2: 5}
+  # - path: /home/korey/my_work/datasets/dataset/sequences/00
+  #   input_mode: kitti
+  #   trajectory_format: kitti
+  #   gt: /home/korey/my_work/datasets/dataset/poses/00.txt
+  #   scene: kitti_00_clean
+  #   camera:
+  #     ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/Stereo/KITTI00-02.yaml
+  #     ORBSLAM3: /home/korey/my_work/SLAM/src/ORBSLAM3/Examples/Stereo/KITTI00-02.yaml
+  #   runs: {ORBSLAM2: 5}
+
 # 增加数据集示例（确认目录存在）：
 #  - path: /path/to/SLAM_dataset/Origin/hallway/01
 #    gt: /path/to/groundtruth/hallway_01.txt

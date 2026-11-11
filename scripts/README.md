@@ -398,7 +398,7 @@ ORB-SLAM2/3 每轮保留 `args.yaml`、`camera.yaml`、`run.json`，以及输入
 
 此入口使用 `scripts/lib/batch_experiments.py` 和本目录的 `batch_experiments.yaml`，支持 RGB-D 与 KITTI 双目输入，也支持八列 TUM 和十二列 KITTI 轨迹评价。`input_mode` 选择图像输入和程序调用接口，`trajectory_format` 选择 GT/估计轨迹的读取及 EVO 格式，两者分开配置；例如 KITTI 输入既可评价其原生十二列输出，也可评价 headless 程序额外保存的 TUM 输出。防御参数由独立的 `batch_args.yaml` 或配置指定的模板提供，本次格式扩展不修改其中的防御参数。
 
-先准备第 2 节的评价环境，然后编辑 [batch_experiments.yaml](batch_experiments.yaml)：填写真实 `datasets[].path`、`datasets[].gt`、相机标定和运行轮数；未安装/不运行的算法将次数设为 0。配置中的 `/path/to/...` 是待填写占位符。当前默认只启用 ORB-SLAM2 三轮、OFF/ON 两种模式，共 6 个任务；ORB-SLAM3 与 DynaSLAM 的路径已配置，默认运行次数为 0。多个数据集分别计数，启用额外算法前应提供与输入类型匹配的程序。默认计划仍引用原有 `../yaml/` 自定义标定，该目录被 Git 忽略；从 Git 克隆后须自行提供匹配的标定，或选择 `src/` 中确实适用于该数据的示例。
+先准备第 2 节的评价环境，然后编辑 [batch_experiments.yaml](batch_experiments.yaml)：填写真实 `datasets[].path`、`datasets[].gt`、相机标定和运行轮数；未安装/不运行的算法将次数设为 0。配置中的 `/path/to/...` 是待填写占位符。最终汇总以每个序列、算法、防御状态的 **5 次有效运行** 为标准；统计程序不更改配置次数、不补跑实验，次数不符会在终端和报表明确警告。多个数据集分别计数，启用额外算法前应提供与输入类型匹配的程序。自定义标定应由使用者提供，或选择 `src/` 中确实适用于该数据的示例。
 
 ```bash
 # 检查计划中的路径、GT 基本格式、程序可执行性、动态库和 evo_ape 位置，不启动实验。
@@ -542,7 +542,7 @@ GT 和估计轨迹必须使用声明的同一种格式，规则对应 [evo 的�
 
 `--check` 和完整运行都会验证 GT 存在、至少三行、列数符合声明格式且数值有限；KITTI 还检查旋转矩阵有效性。KITTI 输入配 KITTI GT 时，预检还要求 GT 行数与 `times.txt` 一致。缺失、格式错误或该帧数不符会在启动 SLAM 前报错。GT 必须事先准备好，并与输入的相机坐标系、时间基准和米制单位对应；基本检查不能证明物理对应关系。GT/估计格式不会被自动转换，`--report-only` 不要求 GT 当前可用。
 
-运行时先检查失跟踪日志、完整帧数和有限值，再按格式检查 TUM 的输入时间戳/四元数，或 KITTI 的旋转矩阵。KITTI 评价必须保证 GT、输入图像与输出位姿逐行对应；仅有相同行数不能证明跟踪成功。定位丢失不生成伪 RMSE，崩溃和评分失败单独记录异常。程序从 EVO 结果 ZIP 的 `stats.json` 读取平移 RMSE，不自动计算 RPE。
+运行时先检查失跟踪日志、完整帧数和有限值，再按格式检查 TUM 的输入时间戳/四元数，或 KITTI 的旋转矩阵。KITTI 评价必须保证 GT、输入图像与输出位姿逐行对应；仅有相同行数不能证明跟踪成功。定位丢失不生成伪 RMSE，崩溃和评分失败单独记录异常。程序从 EVO 结果 ZIP 的 `stats.json` 读取平移 APE 的 RMSE、mean、median、std、min、max、sse 七项统计，不自动计算 RPE。
 
 如果选择 KITTI 输入的 TUM 输出，数据集条目应使用以下配置，并选用确实输出该文件的 headless 程序。手动 GT 也必须是使用同一真实时间基准的 TUM 文件，不能把原生十二列 GT 直接交给 TUM 读取器：
 
@@ -573,10 +573,87 @@ result/batch_rgbd/
 └── tables/
     ├── <scene>.csv
     ├── <scene>_details.csv
+    ├── <scene>_summary.csv
+    ├── <scene>_metrics.csv
+    ├── <scene>_rmse_summary.csv
     └── rmse_all.xlsx
 ```
 
-主 CSV 和 Excel 按同场景、算法、轮次配对显示 `off_rmse_m`、`on_rmse_m`、状态、差值、变化比例及日志。`delta_rmse_m = ON − OFF`，负值表示该配对误差下降；定位丢失、异常或缺少配对时不伪造改善数值。明细 CSV 保留每个开关的原始任务记录及 `input_mode` / `trajectory_format`。`result.json` 另记录实际轨迹文件名，便于核对评分对象。
+主 CSV 和 Excel 按同场景、算法、轮次编号并排显示 `off_rmse_m`、`on_rmse_m`、状态、差值、变化比例及日志。`delta_rmse_m = ON − OFF`，负值表示对应编号的误差下降；定位丢失、异常或缺少对应结果时不伪造改善数值。调度先按防御模式、再按轮次独立运行，没有同步随机条件或线程执行路径的机制。因此同编号差值仅为描述性参考，`comparison_note` 明确标注“非严格配对统计比较”。最终正式评价使用下述各组中位数规则。明细 CSV 保留全部成功和失败的原始任务记录及 `input_mode` / `trajectory_format`；`result.json` 另记录实际轨迹文件名。
+
+`<scene>_summary.csv` 按原有“数据集/序列、算法、实验条件”分组，防御 OFF/ON 分别统计，每项 EVO 指标一行。包含 **RMSE、平均误差、中位误差、误差标准差、最小误差、最大误差、误差平方和**；跨轮汇总统一使用中位数，另保留 min、max、总体标准差（`ddof=0`）作为波动参考。误差平方和（sse）的单位为 `m²`，其余指标为米。
+
+最终精度指标是 **5 次独立运行 ATE RMSE 的中位数**。每次值均取 EVO `stats.json` 的 `rmse` 字段；将五个值按数值排序后取第三个值。`metric=median` 行仍表示 EVO 单次轨迹逐帧误差的中位数，是另一项指标；`metric=mean` 行仍表示 EVO 单次轨迹的平均误差。它们都不能替代 RMSE 行。轨迹评价沿用已有 SE(3) `evo_ape -a` 设置；本次仅导出已有结果，不重新评价轨迹或运行 SLAM。
+
+`rmse_all.xlsx` 的首张工作表 **重复运行汇总** 集中展示这些统计，第二张 **EVO逐轮指标** 和 `<scene>_metrics.csv` 展示七项指标每一轮的 OFF/ON 数值、变化量和百分比。原逐轮 RMSE 比较仍在 `<scene>.csv` 及各场景工作表，RMSE 专用中位数汇总在 `<scene>_rmse_summary.csv`，对应 `off_rmse_median_m`、`on_rmse_median_m`、`delta_rmse_m` 和 `change_percent`。
+
+汇总行先显示指标名、`comparison` 升降结论和 `change_summary` 中文说明，再显示各模式的 Median 和比较结果。RMSE 行统一计算：
+
+```text
+RMSE_OFF = median(OFF 的五次有效 EVO rmse)
+RMSE_ON  = median(ON 的五次有效 EVO rmse)
+ΔRMSE    = RMSE_ON − RMSE_OFF
+ΔRMSE(%) = ΔRMSE / RMSE_OFF × 100%
+```
+
+变化率取这两个模式中位数之差相对于 OFF 中位数的比例。正值表示开启 SVS 后误差增加，负值表示降低；OFF 中位数为零时，百分比留空并说明原因。原 Mean 汇总字段已改为 Median；最终差值为 `delta` / `delta_rmse_m`，最终变化率为 `change_percent`。逐轮差值或逐轮百分比不参与最终中位数比较。其他六项 EVO 指标保留各模式中位数、差值和范围供诊断，不参与下面的 RMSE 基线评价，其评价字段留空。
+
+对同一序列、算法及一致实验配置，只用 OFF 的 N 次有效 EVO `rmse` 计算自身波动参考：
+
+```text
+off_fluctuation     = max(OFF RMSE) − min(OFF RMSE)           # m
+off_fluctuation_pct = off_fluctuation / median(OFF RMSE) × 100%  # OFF Median > 0 时
+```
+
+N 从现有计划 `datasets[].runs.<算法>` 读取，不改变运行计划；缺少计划信息时默认 5。统计函数也支持传入其他 N，至少需要两次有效 OFF 运行才能建立波动参考。不同序列、算法及攻击等实验条件不混合，ON 结果不参与 OFF 极差。有效极端值完整保留并参与 min/max/Median 计算，不做隐藏的异常值剔除。
+
+先检查数据完整性与记录来源：OFF/ON 有效次数不等于 N、来源记录超出计划、重复轮号、实验指纹/GT/格式冲突、缺少有效比较值，均为 **`INSUFFICIENT_DATA`（灰色）**，只展示诊断数值，不自动给出绿色通过。次数和来源问题写入 `warning` / `record_warning`，Excel 黄色提示。重复编号不视为额外的独立运行，全部原始记录仍保留在明细 CSV。配置冲突时最终差值留空。
+
+对完整、可比的实验组，以未四舍五入的两个 RMSE 中位数差值 `delta` 判断：
+
+| 条件 | `evaluation_status` | `evaluation_message` | 颜色 |
+| --- | --- | --- | --- |
+| `delta < 0` | `IMPROVED_OR_EQUAL` | RMSE下降 | 绿色 |
+| `delta == 0` | `IMPROVED_OR_EQUAL` | RMSE持平 | 绿色 |
+| `0 < delta <= off_fluctuation` | `WITHIN_BASELINE_FLUCTUATION` | 在OFF自身波动幅度内 | 绿色 |
+| `delta > off_fluctuation` | `EXCEEDS_BASELINE_FLUCTUATION` | 超过OFF自身波动幅度 | 红色 |
+
+等于极差的增加量仍在参考范围内。极差为零时，任何正增加都超过参考值。这里比较的是 **增加量与 OFF 极差**，不要求 ON 的 RMSE 落在 `[OFF Min, OFF Max]` 区间内。逐轮描述性差值复用同一 OFF 参考和同一分类函数，但不能替代最终的中位数评价。
+
+这是一套基于基线运行波动的**工程参考机制**，不是显著性检验。绿色不证明算法没有性能损失；红色只提示超过参考值、建议进一步检查，不能直接证明 SVS 造成精度退化或定位失败。
+
+Excel 的评价状态、中文评价、主差值与主变化率按此分类统一着色，完整数据的正增加也可能为绿色。基准值、波动参考及其他 EVO 指标保持中性，避免与新规则冲突；不对整行上色。变化率显示正负号和 `%`，原始浮点数仍完整保存。CSV 不支持颜色，保留机器状态、中文文字、颜色名称和解释。终端及 `batch.log` 复用 `evaluate_rmse_change()`，同时输出 OFF/ON Median、OFF Fluctuation、Median Delta、变化率、状态和 `[GREEN]` / `[RED]` / `[GRAY]`。
+
+每完成一个任务都会更新报表；`--report-only` 也能补生成，无须重新运行 SLAM/EVO。新任务在 `result.json` 的 `evo_stats` 中保存七项指标；旧状态只有 RMSE 时，会读取同目录已有 `evo_result.zip` 补齐导表数据，不改写任务状态。缺少 ZIP 或某项指标无效时，该指标的无效样本留空，不以 RMSE 代替，也不按零计入。
+
+| 汇总字段 | 含义 |
+| --- | --- |
+| `metric` / `metric_name` / `unit` | EVO 指标标识、中文名称及数值单位 |
+| `comparison` | 原始数值方向，如 `RMSE上升` / `RMSE下降` / `RMSE不变`；正式波动评价看 `evaluation_status` |
+| `change_summary` | 中文说明各模式 Median、两者差值、变化率及 OFF/ON 实际有效次数 |
+| `round_count` | 已有任务记录中出现的轮数；运行尚未结束时可能少于配置次数 |
+| `expected_runs` | 从既有计划读取的各模式期望有效运行数 N，缺少计划信息时为 5；不修改运行计划 |
+| `off_success_count` / `on_success_count` | 对应模式下成功且该项指标为有效非负数的次数 |
+| `off_median` / `off_min` / `off_max` / `off_std` | OFF 成功运行中该项指标的中位数、最小值、最大值、总体标准差 |
+| `on_median` / `on_min` / `on_max` / `on_std` | ON 成功运行中该项指标的中位数、最小值、最大值、总体标准差 |
+| `delta` / `change_percent` | ON Median − OFF Median，以及该差值相对于 OFF Median 的百分比 |
+| `off_fluctuation` / `off_fluctuation_pct` | 同组 OFF RMSE 极差及其相对 OFF Median 的比例；OFF Median 为零时百分比留空 |
+| `evaluation_status` | 上表中的机器可读分类状态，仅对 RMSE 评价 |
+| `evaluation_message` / `evaluation_color` / `evaluation_reason` | 中文评价、`green` / `red` / `gray` 颜色名称及解释 |
+| `paired_success_count` | 同编号 OFF/ON 均成功且该指标有效的行数，仅用于逐轮描述性参考，不表示严格统计配对 |
+| `delta_min` / `delta_max` | 同编号有效结果中逐轮 `ON − OFF` 的最小、最大变化量，单位见 `unit` |
+| `change_percent_count` | 能计算逐轮变化百分比的编号数，仅用于描述性参考 |
+| `change_percent_min` / `change_percent_max` | 同编号有效结果中逐轮 `(ON − OFF) / OFF × 100` 的最小、最大值 |
+| `decreased_rounds` / `increased_rounds` / `unchanged_rounds` | 数值下降、上升、不变的具体编号，不代替波动评价；多个编号用逗号分隔 |
+| `off_baseline_min` / `off_baseline_max` / `off_baseline_median` | 逐轮 RMSE 表中记录所用同组 OFF 基线的最小值、最大值、中位数 |
+| `comparison_note` | 明确标注逐轮编号差值的描述性用途及非严格配对限制 |
+| `warning` / `record_warning` | 运行次数、记录来源及配置冲突提示，Excel 黄色提示；有来源异常不得正式评价 |
+
+例如五轮 OFF RMSE 为 `10、2、1000、4、6 m`，ON 为 `20、5、3000、7、9 m`，则 OFF Median 为 `6 m`、ON Median 为 `9 m`，最终变化为 `+3 m`，变化率为 `+50%`。所有有效值（包括较大或较小的值）均参与排序，原始逐轮数据完整保留在 `result.json`、`<scene>.csv` 和 `<scene>_details.csv`。
+
+定位丢失、异常、未完成、NaN/Inf、负数或无效指标不参与统计，不按零处理。OFF 与 ON 各自使用本模式所有有效运行，不因另一模式失败而丢弃本模式的有效值。某模式没有有效值时，该模式统计及最终比较留空；只有一个样本时中位数、最小值、最大值相同。
+
+每个模式不足 N 次或超过 N 次时，仍使用全部有效数据计算参考中位数及极差，`warning` 及终端明确报告实际次数，并标为 `INSUFFICIENT_DATA`，不伪装为完整实验。报表更新不会补跑或修改实验计划。仅启用 `[0]` / `[1]` 时保留已有模式的统计，缺少另一模式时最终比较留空并报告次数。
 
 第一次运行将防御模板冻结为输出目录中的 `args_template.yaml`。每个任务只在自己的参数副本中写入 `use_patch_defense: 0/1`，通过 `ORB_SLAM_ARGS` 传给程序，不改写根 `args.yaml` 或原 `batch_args.yaml`。已有输出的冻结模板不会自动跟随源参数更新；要使用新的参数，必须使用新的 `output_dir`。
 
