@@ -124,7 +124,7 @@ This example uses visual stereo. KITTI requires a working X11/OpenGL Viewer and 
 
 ### E. Run DynaSLAM
 
-Follow the [DynaSLAM setup instructions](scripts/README.md#10-setup_dynaslam_fullsh完整-dynaslam-编译) for the additional development packages. The setup entry builds an isolated Python 3.7 / TensorFlow 1.15 / Keras runtime, downloads and verifies the COCO Mask R-CNN weights, and builds DynaSLAM.
+Follow the [DynaSLAM setup instructions](scripts/README.md#10-setup_dynaslam_fullsh%E5%AE%8C%E6%95%B4-dynaslam-%E7%BC%96%E8%AF%91) for the additional development packages. The setup entry builds an isolated Python 3.7 / TensorFlow 1.15 / Keras runtime, downloads and verifies the COCO Mask R-CNN weights, and builds DynaSLAM.
 
 ```bash
 JOBS=4 bash scripts/setup_dynaslam_full.sh
@@ -167,14 +167,34 @@ bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml --check
 bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml
 ```
 
-The runner uses `.venv-eval/bin/python` when available; set `PYTHON_BIN` for another prepared environment. The plan uses independent `scripts/batch_args.yaml` and per-run copies. See the [batch reference](scripts/README.md#7-run_batch_experimentssh自动运行并生成-rmse-表格) for setup, trajectory formats, resuming, and report options.
+The runner uses `.venv-eval/bin/python` when available; set `PYTHON_BIN` for another prepared environment. The plan uses independent `scripts/batch_args.yaml` and per-run copies. See the [batch reference](scripts/README.md#7-run_batch_experimentssh%E8%87%AA%E5%8A%A8%E8%BF%90%E8%A1%8C%E5%B9%B6%E7%94%9F%E6%88%90-rmse-%E8%A1%A8%E6%A0%BC) for setup, trajectory formats, resuming, and report options.
 
 ## 📦 Datasets
 
-- [KITTI Odometry](https://www.cvlibs.net/datasets/kitti/eval_odometry.php): rectified stereo sequences for KITTI runners and trajectory evaluation.
-- [TUM RGB-D](https://cvg.cit.tum.de/data/datasets/rgbd-dataset): RGB/depth sequences for RGB-D runners, using matching calibration and depth scaling.
+### JetAuto RGB-D Dataset
 
-Public benchmark data are obtained from their official providers. A separate download for the project's texture-spoofed sequences has not been provided in the repository.
+The **📦 Datasets** link at the top of this README points to [our RGB-D dataset collected using a JetAuto mobile robot](https://www.kaggle.com/ccs2467/datasets).
+
+### Public Benchmarks and SVS Stability
+
+We use **KITTI Odometry** and **TUM RGB-D** to evaluate SVS stability in normal scenes without texture-spoofing attacks, comparing localization accuracy with SVS disabled (**OFF**) and enabled (**ON**).
+
+- [KITTI Odometry](https://www.cvlibs.net/datasets/kitti/eval_odometry.php): rectified stereo sequences 00, 01, 04, and 05.
+- [TUM RGB-D](https://cvg.cit.tum.de/data/datasets/rgbd-dataset): RGB-D sequences `freiburg1_room`, `freiburg3_nostructure_texture_near_withloop`, and `freiburg3_structure_texture_near`.
+
+For each sequence, **ORB-SLAM2** is evaluated over five independent runs with SVS OFF and five with SVS ON. All five runs in each mode have valid evaluation results. We report the **median of the five evo APE RMSE values**, in meters (lower is better). Change is `(ON median − OFF median) / OFF median × 100%`. The **OFF fluctuation amplitude** is the maximum minus the minimum RMSE across the five original ORB-SLAM2 runs without SVS.
+
+| Benchmark | Sequence | SVS OFF median RMSE (m) | SVS ON median RMSE (m) | Change | OFF fluctuation amplitude (m) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| KITTI Stereo | 00 | 1.302410 | 1.334025 | +2.43% | 0.066461 |
+| KITTI Stereo | 01 | 10.361011 | 9.434739 | −8.94% | 1.146797 |
+| KITTI Stereo | 04 | 0.217308 | 0.207144 | −4.68% | 0.106826 |
+| KITTI Stereo | 05 | 0.751782 | 0.791263 | +5.25% | 0.104205 |
+| TUM RGB-D | `freiburg1_room` | 0.075244 | 0.087363 | +16.11% | 0.018373 |
+| TUM RGB-D | `freiburg3_nostructure_texture_near_withloop` | 0.017492 | 0.012333 | −29.49% | 0.009430 |
+| TUM RGB-D | `freiburg3_structure_texture_near` | 0.012030 | 0.009346 | −22.31% | 0.003062 |
+
+Unmodified ORB-SLAM2 itself exhibits upward and downward RMSE fluctuations across repeated runs. Relative to this baseline, **all increases in median RMSE after enabling SVS remain within the original ORB-SLAM2 fluctuation amplitude**. Median RMSE decreases on the other four sequences. These median results support SVS stability in normal scenes relative to the baseline's inherent run-to-run variation.
 
 ## 📁 Repository Structure
 
