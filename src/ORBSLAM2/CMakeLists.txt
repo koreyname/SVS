@@ -106,9 +106,17 @@ add_executable(mono_tum
 Examples/Monocular/mono_tum.cc)
 target_link_libraries(mono_tum ${PROJECT_NAME})
 
+add_executable(mono_tum_headless Examples/Monocular/mono_tum.cc)
+target_compile_definitions(mono_tum_headless PRIVATE ORB_SLAM2_HEADLESS)
+target_link_libraries(mono_tum_headless ${PROJECT_NAME})
+
 add_executable(mono_kitti
 Examples/Monocular/mono_kitti.cc)
 target_link_libraries(mono_kitti ${PROJECT_NAME})
+
+add_executable(mono_kitti_headless Examples/Monocular/mono_kitti.cc)
+target_compile_definitions(mono_kitti_headless PRIVATE ORB_SLAM2_HEADLESS)
+target_link_libraries(mono_kitti_headless ${PROJECT_NAME})
 
 add_executable(mono_euroc
 Examples/Monocular/mono_euroc.cc)

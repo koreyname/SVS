@@ -35,6 +35,7 @@
 #include"PnPsolver.h"
 
 #include<iostream>
+#include "TrackingLog.h"
 
 #include<mutex>
 #include<unistd.h>
@@ -50,6 +51,7 @@ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer,
     mpKeyFrameDB(pKFDB), mpInitializer(static_cast<Initializer*>(NULL)), mpSystem(pSys), mpViewer(NULL),
     mpFrameDrawer(pFrameDrawer), mpMapDrawer(pMapDrawer), mpMap(pMap), mnLastRelocFrameId(0), mbRiskImageReady(false), mbRiskMaskReady(false)
 {
+    WriteTrackingRecord("[Tracking] state_reporting=2");
     // Load camera parameters from settings file
 
     cv::FileStorage fSettings(strSettingPath, cv::FileStorage::READ);
@@ -518,7 +520,12 @@ void Tracking::Track()
         else if(bOK)
             mState = OK;
         else
+        {
+            const bool enteredLost = mState != LOST;
             mState = LOST;
+            if(enteredLost)
+                WriteTrackingRecord("[Tracking] state=LOST frame_id=" + std::to_string(mCurrentFrame.mnId));
+        }
 
         // Update drawer
         mpFrameDrawer->Update(this);
@@ -585,6 +592,7 @@ void Tracking::Track()
         {
             if(mpMap->KeyFramesInMap()<=5)
             {
+                WriteTrackingFile("Track lost soon after initialisation, reseting...");
                 cout << "Track lost soon after initialisation, reseting..." << endl;
                 mpSystem->Reset();
                 return;
@@ -1650,6 +1658,7 @@ bool Tracking::Relocalization()
 void Tracking::Reset()
 {
 
+    WriteTrackingFile("System Reseting");
     cout << "System Reseting" << endl;
     if(mpViewer)
     {

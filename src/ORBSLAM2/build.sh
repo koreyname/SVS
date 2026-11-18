@@ -18,7 +18,7 @@ mkdir -p "$BACKUP"
 for folder in lib Thirdparty/DBoW2/lib Thirdparty/g2o/lib; do
     if [[ -d "${ORB_ROOT}/$folder" ]]; then mkdir -p "${BACKUP}/$(dirname "$folder")"; cp -a "${ORB_ROOT}/$folder" "${BACKUP}/$folder"; fi
 done
-for binary in Examples/Stereo/stereo_kitti Examples/Stereo/stereo_kitti_headless Examples/Stereo/stereo_euroc Examples/RGB-D/rgbd_tum Examples/RGB-D/rgbd_tum_headless Examples/Monocular/mono_tum Examples/Monocular/mono_kitti Examples/Monocular/mono_euroc; do
+for binary in Examples/Stereo/stereo_kitti Examples/Stereo/stereo_kitti_headless Examples/Stereo/stereo_euroc Examples/RGB-D/rgbd_tum Examples/RGB-D/rgbd_tum_headless Examples/Monocular/mono_tum Examples/Monocular/mono_tum_headless Examples/Monocular/mono_kitti Examples/Monocular/mono_kitti_headless Examples/Monocular/mono_euroc; do
     if [[ -f "${ORB_ROOT}/$binary" ]]; then mkdir -p "${BACKUP}/$(dirname "$binary")"; cp -a "${ORB_ROOT}/$binary" "${BACKUP}/$binary"; fi
 done
 echo "Previous outputs retained in $BACKUP"

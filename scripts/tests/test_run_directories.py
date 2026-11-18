@@ -38,7 +38,8 @@ class DynaOutputDirectoryTest(unittest.TestCase):
         self.root = Path(temporary.name) / 'project with spaces'
         (self.root / 'scripts/lib').mkdir(parents=True)
         shutil.copy(PROJECT / 'scripts/run_dynaslam_full.sh', self.root / 'scripts')
-        for helper in ['run_paths.py', 'prepare_rgbd.py', 'slam_runner.py', 'batch_experiments.py']:
+        for helper in ['run_paths.py', 'prepare_rgbd.py', 'slam_runner.py', 'batch_experiments.py',
+                       'batch_modes.py', 'batch_inputs.py', 'batch_reports.py', 'batch_tracking.py']:
             source = PROJECT / 'scripts/lib' / helper
             if source.exists():
                 shutil.copy(source, self.root / 'scripts/lib' / helper)

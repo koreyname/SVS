@@ -32,32 +32,219 @@ def experiment(off, on, scene='dataset_A', algorithm='ORBSLAM2'):
             for run, value in enumerate(values, start=1)]
 
 
-class BaselineFluctuationTest(unittest.TestCase):
-    def test_off_range_and_median_classification_boundaries(self):
+class SensorModeReportsTest(unittest.TestCase):
+    def test_same_round_numbers_keep_sensor_modes_and_expected_counts_independent(self):
+        items = [dict(row, sensor_mode='mono', evo_alignment='sim3', trajectory_kind='keyframe')
+                 for row in experiment([1, 3], [2, 4])]
+        items += [dict(row, sensor_mode='rgbd', evo_alignment='se3', trajectory_kind='frame')
+                  for row in experiment([10, 20, 30], [5, 10, 15])]
+        expected = {('dataset_A', 'ORBSLAM2', 'mono'): 2,
+                    ('dataset_A', 'ORBSLAM2', 'rgbd'): 3}
+        paired = batch.compare_rounds(items, expected)
+        self.assertEqual(len(paired), 5)
+        summaries = batch.summarize_rounds(paired, expected)
+        by_mode = {row.get('sensor_mode'): row for row in summaries}
+        self.assertEqual(set(by_mode), {'mono', 'rgbd'})
+        self.assertEqual(by_mode['mono']['expected_runs'], 2)
+        self.assertEqual(by_mode['mono']['off_rmse_median_m'], 2)
+        self.assertEqual(by_mode['mono']['delta_rmse_m'], 1)
+        self.assertEqual(by_mode['rgbd']['expected_runs'], 3)
+        self.assertEqual(by_mode['rgbd']['off_rmse_median_m'], 20)
+        self.assertEqual(by_mode['rgbd']['delta_rmse_m'], -10)
+        self.assertTrue(all(not row['warning'] for row in summaries))
+        self.assertIn('关键帧', by_mode['mono']['comparison_note'])
+        self.assertIn('逐帧', by_mode['mono']['comparison_note'])
+        metric_rows, metric_summaries = batch.metric_reports(items, expected)
+        self.assertEqual(len(metric_rows), 35)
+        self.assertEqual(len(metric_summaries), 14)
+        self.assertEqual({row.get('sensor_mode') for row in metric_summaries}, {'mono', 'rgbd'})
+
+    def test_legacy_input_layout_infers_mode_but_never_alignment(self):
+        for layout, mode in (('rgbd', 'rgbd'), ('kitti', 'stereo'), (None, 'legacy_unknown')):
+            with self.subTest(layout=layout):
+                items = experiment([1, 2, 3], [1, 1, 1])
+                if layout:
+                    items = [dict(row, input_mode=layout) for row in items]
+                before = json.dumps(items)
+                paired = batch.compare_rounds(items, {('dataset_A', 'ORBSLAM2'): 3})
+                summary, = batch.summarize_rounds(paired, {('dataset_A', 'ORBSLAM2'): 3})
+                self.assertEqual(summary.get('sensor_mode'), mode)
+                self.assertEqual(summary.get('evo_alignment'), 'legacy_unknown')
+                self.assertEqual(summary.get('trajectory_kind'), 'legacy_unknown')
+                self.assertEqual(summary['delta_rmse_m'], -1)
+                self.assertEqual(summary['warning'], '')
+                self.assertEqual(json.dumps(items), before)
+
+    def test_alignment_and_sampling_conflicts_reject_formal_comparisons(self):
+        for field, other in (('evo_alignment', 'sim3'), ('evo_alignment', None),
+                             ('trajectory_kind', 'keyframe'), ('trajectory_kind', None),
+                             ('evaluation_protocol', 'tum_linear_slerp_v1')):
+            with self.subTest(field=field, other=other):
+                items = [dict(row, sensor_mode='rgbd', evo_alignment='se3', trajectory_kind='frame')
+                         for row in experiment([1, 2, 3, 4, 5], [.5]*5)]
+                if other is None:
+                    items[0].pop(field)
+                else:
+                    items[0][field] = other
+                summary, = summarize(items)
+                self.assertEqual(summary['delta_rmse_m'], '')
+                self.assertEqual(summary['evaluation_status'], 'INSUFFICIENT_DATA')
+                self.assertIn(field, summary['warning'])
+
+
+class MedianTolerancePolicyTest(unittest.TestCase):
+    def test_user_sample_uses_sorted_values_independent_of_round_order(self):
+        off = [.014376161192088547, .012773894534376844, .01262500787434012,
+               .013492080768381149, .017125909019512404]
+        on = [.012796375865032584, .02597960821930873, .0147323515819113,
+              .015827589515324154, .013105528959940866]
+        # Move the actual median away from chronological round 3.
+        for samples in (on, on[2:] + on[:2], list(reversed(on))):
+            with self.subTest(samples=samples):
+                summary, = summarize(experiment(off, samples))
+                self.assertEqual(summary['on_rmse_median_m'], .0147323515819113)
+                self.assertEqual(summary['off_rmse_median_m'], .013492080768381149)
+                self.assertEqual(summary['aggregation'], 'median')
+                self.assertAlmostEqual(summary['change_percent'], 9.192583670539094)
+                self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
+
+    def test_even_n_averages_sorted_middle_values_at_exact_eleven_percent_boundary(self):
+        paired = batch.compare_rounds(experiment([100, .1, .2, 0], [1000, .111, .222, 0]), 4)
+        summary, = batch.summarize_rounds(paired, 4)
+        self.assertEqual(summary['off_rmse_median_m'], .15)
+        self.assertEqual(summary['on_rmse_median_m'], .1665)
+        self.assertEqual(summary['change_percent'], 11)
+        self.assertEqual(summary['rmse_limit_m'], .1665)
+        self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
+
+    def test_median_is_primary_when_mean_gives_the_opposite_direction(self):
+        summary, = summarize(experiment([1, 1, 1, 1, 6], [1.5]*5))
+        self.assertEqual(summary.get('off_rmse_mean_m'), 2)
+        self.assertEqual(summary.get('on_rmse_mean_m'), 1.5)
+        self.assertEqual(summary['off_rmse_median_m'], 1)
+        self.assertEqual(summary['on_rmse_median_m'], 1.5)
+        self.assertEqual(summary['delta_rmse_m'], .5)
+        self.assertEqual(summary['change_percent'], 50)
+        self.assertEqual(summary['comparison'], 'RMSE上升')
+        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
+
+    def test_eleven_percent_limit_is_inclusive_and_independent_of_off_range(self):
+        for after, status, color in [
+                (9, 'IMPROVED_OR_EQUAL', 'green'),
+                (10, 'IMPROVED_OR_EQUAL', 'green'),
+                (10.5, 'WITHIN_BASELINE_TOLERANCE', 'green'),
+                (11, 'WITHIN_BASELINE_TOLERANCE', 'green'),
+                (11.1, 'WITHIN_BASELINE_TOLERANCE', 'green'),
+                (11.100000000000001, 'EXCEEDS_BASELINE_TOLERANCE', 'red')]:
+            with self.subTest(after=after):
+                # N=1 avoids altering the just-over-boundary value during summation.
+                paired = batch.compare_rounds(experiment([10], [after]), expected_runs=1)
+                summary, = batch.summarize_rounds(paired, expected_runs=1)
+                self.assertEqual(summary['evaluation_status'], status)
+                self.assertEqual(summary['evaluation_color'], color)
+                self.assertEqual(summary.get('rmse_limit_m'), 11.1)
+                self.assertEqual(summary.get('rmse_tolerance_pct'), 11)
+                self.assertEqual(summary['off_fluctuation'], 0)
+
+    def test_floating_point_one_to_one_point_eleven_is_green(self):
+        summary, = summarize(experiment([1]*5, [1.11]*5))
+        self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
+        self.assertEqual(summary['evaluation_color'], 'green')
+
+    def test_decimal_median_boundary_is_not_rejected_by_float_rounding(self):
+        for off, on in [([.093]*5, [.10323]*5), ([.1, .1, .2], [.111, .111, .222])]:
+            with self.subTest(off=off, on=on):
+                count = len(off)
+                summary, = batch.summarize_rounds(
+                    batch.compare_rounds(experiment(off, on), count), count)
+                self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
+                self.assertEqual(summary['evaluation_color'], 'green')
+                self.assertEqual(summary['change_percent'], 11)
+
+    def test_above_decimal_boundary_is_not_hidden_by_a_numeric_tolerance(self):
+        for off, on in [(.093, .10323000000000002), (.17, .18870000000000003)]:
+            with self.subTest(off=off, on=on):
+                summary, = summarize(experiment([off]*5, [on]*5))
+                self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
+                self.assertEqual(summary['evaluation_color'], 'red')
+
+    def test_large_off_range_does_not_expand_eleven_percent_limit(self):
+        summary, = summarize(experiment([1, 1, 1, 1, 96], [23]*5))
+        self.assertEqual(summary.get('off_rmse_mean_m'), 20)
+        self.assertEqual(summary['off_fluctuation'], 95)
+        self.assertEqual(summary.get('rmse_limit_m'), 1.11)
+        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
+
+    def test_round_evaluation_columns_refer_to_the_same_median_group_verdict(self):
+        paired = batch.compare_rounds(experiment([1, 1, 1, 1, 6], [1.5]*5))
+        for row in paired:
+            self.assertEqual(row['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
+            self.assertEqual(row.get('off_baseline_mean'), 2)
+            self.assertEqual(row.get('off_baseline_median'), 1)
+            self.assertEqual(row.get('rmse_limit_m'), 1.11)
+            self.assertIn('中位数', row['evaluation_reason'])
+        self.assertEqual(paired[0]['delta_rmse_m'], .5)
+        self.assertEqual(paired[-1]['delta_rmse_m'], -4.5)
+
+    def test_zero_clean_median_only_allows_zero_on_median(self):
+        for after in [0, 1e-30, .1]:
+            with self.subTest(after=after):
+                summary, = summarize(experiment([0]*5, [after]*5))
+                self.assertEqual(summary.get('off_rmse_mean_m'), 0)
+                self.assertEqual(summary.get('rmse_limit_m'), 0)
+                self.assertEqual(summary['change_percent'], '')
+                self.assertEqual(summary['evaluation_color'], 'green' if after == 0 else 'red')
+
+    def test_evo_mean_error_does_not_replace_the_runs_rmse(self):
+        items = experiment([1, 1, 1, 1, 6], [1.5]*5)
+        for row in items:
+            value = (496 if row['round'] == 5 else 1) * (row['defense'] + 1)
+            row['evo_stats'] = dict(rmse=row['rmse_m'], mean=value, median=value)
+        _, summaries = batch.metric_reports(items)
+        by_metric = {row['metric']: row for row in summaries}
+        self.assertEqual(by_metric['rmse'].get('off_mean'), 2)
+        self.assertEqual(by_metric['rmse'].get('on_mean'), 1.5)
+        self.assertEqual(by_metric['rmse']['evaluation_color'], 'red')
+        self.assertEqual(by_metric['rmse']['aggregation'], 'median')
+        self.assertEqual(by_metric['rmse']['off_value'], 1)
+        self.assertEqual(by_metric['mean']['aggregation'], 'mean')
+        self.assertEqual(by_metric['mean'].get('off_mean'), 100)
+        self.assertEqual(by_metric['mean']['evaluation_color'], '')
+        # EVO's within-trajectory median error also retains across-run means.
+        for metric in ('mean', 'median'):
+            self.assertEqual(by_metric[metric]['off_median'], 1)
+            self.assertEqual(by_metric[metric]['off_value'], 100)
+            self.assertEqual(by_metric[metric]['on_value'], 200)
+            self.assertEqual(by_metric[metric]['delta'], 100)
+
+
+class CleanMedianToleranceTest(unittest.TestCase):
+    def test_off_range_is_diagnostic_and_median_tolerance_controls_classification(self):
         off = [1, 2, 3, 4, 5]
         cases = [([0, 1, 2, 3, 4], 'IMPROVED_OR_EQUAL', 'RMSE下降', 'green'),
                  (off, 'IMPROVED_OR_EQUAL', 'RMSE持平', 'green'),
-                 ([4, 5, 6, 7, 8], 'WITHIN_BASELINE_FLUCTUATION', '在OFF自身波动幅度内', 'green'),
-                 ([5, 6, 7, 8, 9], 'WITHIN_BASELINE_FLUCTUATION', '在OFF自身波动幅度内', 'green'),
-                 ([5.5, 6.5, 7.5, 8.5, 9.5], 'EXCEEDS_BASELINE_FLUCTUATION', '超过OFF自身波动幅度', 'red')]
+                 ([3.1]*5, 'WITHIN_BASELINE_TOLERANCE', 'RMSE增幅不超过11%', 'green'),
+                 ([3.33]*5, 'WITHIN_BASELINE_TOLERANCE', 'RMSE增幅不超过11%', 'green'),
+                 ([3.4]*5, 'EXCEEDS_BASELINE_TOLERANCE', 'RMSE增幅超过11%', 'red')]
         for on, status, message, color in cases:
             with self.subTest(status=status, on=on):
                 summary, = summarize(experiment(off, on))
                 self.assertEqual(summary['off_rmse_min_m'], 1)
                 self.assertEqual(summary['off_rmse_max_m'], 5)
                 self.assertEqual(summary['off_rmse_median_m'], 3)
+                self.assertEqual(summary['off_rmse_mean_m'], 3)
                 self.assertEqual(summary['off_fluctuation'], 4)
                 self.assertAlmostEqual(summary['off_fluctuation_pct'], 400/3)
                 self.assertEqual(summary['evaluation_status'], status)
                 self.assertEqual(summary['evaluation_message'], message)
                 self.assertEqual(summary['evaluation_color'], color)
 
-    def test_increase_is_compared_to_range_not_membership_in_off_interval(self):
-        summary, = summarize(experiment([1, 2, 3, 4, 5], [4, 5, 6, 7, 8]))
-        self.assertGreater(summary['on_rmse_median_m'], summary['off_rmse_max_m'])
-        self.assertEqual(summary['delta_rmse_m'], 3)
+    def test_membership_in_off_range_does_not_override_eleven_percent_limit(self):
+        summary, = summarize(experiment([1, 2, 3, 4, 5], [3.4]*5))
+        self.assertLess(summary['on_rmse_mean_m'], summary['off_rmse_max_m'])
+        self.assertAlmostEqual(summary['delta_rmse_m'], .4)
         self.assertEqual(summary['off_fluctuation'], 4)
-        self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
+        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
 
     def test_zero_range_and_zero_denominator(self):
         for before in (0, 1):
@@ -65,18 +252,19 @@ class BaselineFluctuationTest(unittest.TestCase):
                 with self.subTest(before=before, after=after):
                     summary, = summarize(experiment([before]*5, [after]*5))
                     self.assertEqual(summary['off_fluctuation'], 0)
-                    expected = 'IMPROVED_OR_EQUAL' if after == before else 'EXCEEDS_BASELINE_FLUCTUATION'
+                    expected = ('IMPROVED_OR_EQUAL' if after == before else
+                                'WITHIN_BASELINE_TOLERANCE' if before > 0 else 'EXCEEDS_BASELINE_TOLERANCE')
                     self.assertEqual(summary['evaluation_status'], expected)
                     if before == 0:
                         self.assertEqual(summary['off_fluctuation_pct'], '')
                         self.assertEqual(summary['change_percent'], '')
 
     def test_unrounded_boundary_and_tiny_positive_increase(self):
-        for delta, reference, status in ((.4, .4, 'WITHIN_BASELINE_FLUCTUATION'),
-                                          (.4000000000000001, .4, 'EXCEEDS_BASELINE_FLUCTUATION'),
-                                          (1e-14, 0, 'EXCEEDS_BASELINE_FLUCTUATION')):
-            with self.subTest(delta=delta, reference=reference):
-                evaluation = batch.evaluate_rmse_change(delta, reference, 5, 5)
+        for before, after, status in ((1, 1.11, 'WITHIN_BASELINE_TOLERANCE'),
+                                     (1, 1.1100000000000003, 'EXCEEDS_BASELINE_TOLERANCE'),
+                                     (0, 1e-14, 'EXCEEDS_BASELINE_TOLERANCE')):
+            with self.subTest(before=before, after=after):
+                evaluation = batch.evaluate_rmse_change(before, after, 5, 5)
                 self.assertEqual(evaluation['evaluation_status'], status)
 
     def test_partial_missing_and_excess_runs_are_never_green(self):
@@ -89,17 +277,17 @@ class BaselineFluctuationTest(unittest.TestCase):
                 self.assertEqual(summary['evaluation_color'], 'gray')
                 self.assertTrue(summary['warning'])
 
-    def test_configurable_n_and_minimum_reference_sample_count(self):
+    def test_configurable_n_including_one_run(self):
         for count in (3, 6):
             with self.subTest(count=count):
-                items = experiment(list(range(1, count+1)), list(range(2, count+2)))
+                items = experiment(list(range(1, count+1)), [value*1.05 for value in range(1, count+1)])
                 rows = batch.compare_rounds(items, expected_runs=count)
                 summary, = batch.summarize_rounds(rows, expected_runs=count)
                 self.assertEqual(summary['expected_runs'], count)
                 self.assertEqual(summary['off_fluctuation'], count-1)
                 self.assertEqual(summary['warning'], '')
-                self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
-        self.assertEqual(batch.evaluate_rmse_change(-1, 0, 1, 1, 1)['evaluation_status'], 'INSUFFICIENT_DATA')
+                self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
+        self.assertEqual(batch.evaluate_rmse_change(1, 1.05, 1, 1, 1)['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
 
     def test_failed_and_invalid_runs_are_visible_and_not_zero_filled(self):
         items = experiment([1, float('nan'), float('inf'), 0, 0], [.5]*5)
@@ -123,9 +311,9 @@ class BaselineFluctuationTest(unittest.TestCase):
         rows = summarize(items)
         summaries = {(r['scene'], r['algorithm']): r for r in rows}
         self.assertEqual(summaries['dataset_A', 'ORBSLAM2']['off_fluctuation'], 4)
-        self.assertEqual(summaries['dataset_A', 'ORBSLAM2']['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
-        self.assertEqual(summaries['dataset_B', 'ORBSLAM2']['evaluation_status'], 'EXCEEDS_BASELINE_FLUCTUATION')
-        self.assertEqual(summaries['dataset_A_attack', 'ORBSLAM2']['evaluation_status'], 'EXCEEDS_BASELINE_FLUCTUATION')
+        self.assertEqual(summaries['dataset_A', 'ORBSLAM2']['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
+        self.assertEqual(summaries['dataset_B', 'ORBSLAM2']['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
+        self.assertEqual(summaries['dataset_A_attack', 'ORBSLAM2']['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
         self.assertEqual(summaries['dataset_A', 'ORBSLAM3']['evaluation_status'], 'IMPROVED_OR_EQUAL')
 
     def test_configuration_conflicts_and_duplicate_records_cannot_pass(self):
@@ -147,7 +335,7 @@ class BaselineFluctuationTest(unittest.TestCase):
     def test_on_extremes_never_expand_the_off_reference(self):
         summary, = summarize(experiment([1, 2, 3, 4, 5], [1e6]*5))
         self.assertEqual(summary['off_fluctuation'], 4)
-        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_FLUCTUATION')
+        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
 
     def test_extra_failed_source_record_is_not_silently_mixed_into_a_complete_group(self):
         items = experiment([1, 2, 3, 4, 5], [.5]*5)
@@ -166,8 +354,9 @@ class BaselineFluctuationTest(unittest.TestCase):
         self.assertEqual(summary['off_rmse_min_m'], 1)
         self.assertEqual(summary['off_fluctuation'], 999)
         self.assertEqual(summary['off_rmse_median_m'], 3)
+        self.assertEqual(summary['off_rmse_mean_m'], 202)
         self.assertEqual(summary['delta_rmse_m'], 10)
-        self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
+        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
         self.assertEqual(json.dumps(items), original)
 
     def test_only_rmse_uses_the_new_evaluation_and_rounds_are_descriptive(self):
@@ -177,7 +366,7 @@ class BaselineFluctuationTest(unittest.TestCase):
         paired, summaries = batch.metric_reports(items)
         rmse = next(row for row in summaries if row['metric'] == 'rmse')
         self.assertEqual(rmse['off_fluctuation'], 4)
-        self.assertEqual(rmse['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
+        self.assertEqual(rmse['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
         for row in summaries+paired:
             if row['metric'] != 'rmse':
                 self.assertEqual(row['evaluation_status'], '')
@@ -187,7 +376,7 @@ class BaselineFluctuationTest(unittest.TestCase):
 
 
 class RepeatedRunStatisticsTest(unittest.TestCase):
-    def test_five_rmse_values_use_each_modes_sorted_middle_value(self):
+    def test_five_rmse_values_use_medians_and_keep_means_as_diagnostics(self):
         off, on = (10, 2, 1000, 4, 6), (20, 5, 3000, 7, 9)
         items = [result(run, mode, value)
                  for run, pair in enumerate(zip(off, on), start=1)
@@ -199,6 +388,8 @@ class RepeatedRunStatisticsTest(unittest.TestCase):
         self.assertEqual(summary['on_success_count'], 5)
         self.assertEqual(summary['off_rmse_median_m'], 6)
         self.assertEqual(summary['on_rmse_median_m'], 9)
+        self.assertAlmostEqual(summary['off_rmse_mean_m'], 204.4)
+        self.assertAlmostEqual(summary['on_rmse_mean_m'], 608.2)
         self.assertEqual(summary['delta_rmse_m'], 3)
         self.assertEqual(summary['change_percent'], 50)
         self.assertEqual(summary['off_rmse_max_m'], 1000)
@@ -206,9 +397,10 @@ class RepeatedRunStatisticsTest(unittest.TestCase):
         self.assertEqual(summary['comparison'], 'RMSE上升')
         self.assertEqual(summary['warning'], '')
         self.assertEqual(json.dumps(items), original)
-        self.assertFalse(any('mean' in field for field in batch.SUMMARY_FIELDS))
+        self.assertIn('off_rmse_mean_m', batch.SUMMARY_FIELDS)
+        self.assertIn('on_rmse_mean_m', batch.SUMMARY_FIELDS)
 
-    def test_difference_and_percentage_are_computed_after_each_mode_median(self):
+    def test_difference_and_percentage_are_computed_from_each_mode_median(self):
         pairs = ((1, 4), (2, 1), (100, 99), (3, 2), (200, 199))
         items = [result(run, mode, value)
                  for run, pair in enumerate(pairs, start=1)
@@ -216,6 +408,8 @@ class RepeatedRunStatisticsTest(unittest.TestCase):
         summary, = summarize(items)
         self.assertEqual(summary['off_rmse_median_m'], 3)
         self.assertEqual(summary['on_rmse_median_m'], 4)
+        self.assertAlmostEqual(summary['off_rmse_mean_m'], 61.2)
+        self.assertAlmostEqual(summary['on_rmse_mean_m'], 61)
         self.assertEqual(summary['delta_rmse_m'], 1)
         self.assertAlmostEqual(summary['change_percent'], 100/3)
         self.assertEqual(summary['decreased_rounds'], '2, 3, 4, 5')
@@ -265,9 +459,9 @@ class RepeatedRunStatisticsTest(unittest.TestCase):
         self.assertEqual(summary['decreased_rounds'], '1, 3')
         self.assertEqual(summary['increased_rounds'], '2')
         self.assertEqual(summary['unchanged_rounds'], '')
-        expected = dict(off_rmse_median_m=2, off_rmse_min_m=1, off_rmse_max_m=4,
+        expected = dict(off_rmse_mean_m=7/3, off_rmse_median_m=2, off_rmse_min_m=1, off_rmse_max_m=4,
                         off_rmse_std_m=14**.5/3,
-                        on_rmse_median_m=2, on_rmse_min_m=.5, on_rmse_max_m=2.5,
+                        on_rmse_mean_m=5/3, on_rmse_median_m=2, on_rmse_min_m=.5, on_rmse_max_m=2.5,
                         delta_rmse_m=0, delta_rmse_min_m=-2, delta_rmse_max_m=.5,
                         change_percent=0, change_percent_min=-50, change_percent_max=25)
         for field, value in expected.items():
@@ -417,7 +611,7 @@ class EvoMetricStatisticsTest(unittest.TestCase):
         _, summaries = batch.metric_reports(items)
         by_metric = {row['metric']: row for row in summaries}
         self.assertEqual(by_metric['std']['paired_success_count'], 1)
-        self.assertAlmostEqual(by_metric['std']['delta'], -.1)
+        self.assertAlmostEqual(by_metric['std']['delta'], -1/6)
         self.assertEqual(by_metric['median']['paired_success_count'], 2)
         self.assertEqual(by_metric['median']['change_percent_count'], 1)
         self.assertEqual(by_metric['median']['change_percent'], -62.5)
@@ -438,8 +632,10 @@ class ReportExportTest(unittest.TestCase):
         self.config.write_text(yaml.safe_dump(dict(output_dir='out')))
 
     def save(self, row):
-        path = (self.output / 'runs' / row['scene'] / row['algorithm'] /
-                f'{int(row["round"]):03d}' / f'defense_{row["defense"]}' / 'result.json')
+        folder = self.output / 'runs' / row['scene'] / row['algorithm']
+        if row.get('sensor_mode'):
+            folder /= row['sensor_mode']
+        path = folder / f'{int(row["round"]):03d}' / f'defense_{row["defense"]}' / 'result.json'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(row, ensure_ascii=False))
 
@@ -456,21 +652,73 @@ class ReportExportTest(unittest.TestCase):
         with (self.output / 'tables' / name).open(encoding='utf-8-sig', newline='') as handle:
             return list(csv.DictReader(handle))
 
-    def test_fluctuation_status_and_colors_match_terminal_csv_excel_and_rounds(self):
-        items = experiment([1, 2, 3, 4, 5], [4, 5, 6, 7, 8])
+    def test_reports_discover_old_and_mode_directories_and_export_mode_metadata(self):
+        for row in experiment([1, 2, 3], [.5]*3):
+            self.save(dict(row, input_mode='kitti'))
+        for row in experiment([10, 20, 30], [5, 10, 15]):
+            self.save(dict(row, sensor_mode='mono', evo_alignment='sim3', trajectory_kind='keyframe',
+                           pose_count=3, expected_frames=100, camera='/missing/mono.yaml',
+                           executable='/missing/mono', gt='/missing/poses.txt', gt_format='kitti',
+                           evaluation_gt='/saved/gt_tum.txt', evaluation_gt_format='tum'))
+        before = {path: path.read_bytes() for path in self.output.rglob('result.json')}
+        terminal = self.report_only()
+        details = self.csv_rows('dataset_A_details.csv')
+        self.assertEqual(len(details), 12)
+        self.assertEqual({row['sensor_mode'] for row in details}, {'mono', 'stereo'})
+        legacy = [row for row in details if row['sensor_mode'] == 'stereo']
+        self.assertTrue(all(row['evo_alignment'] == 'legacy_unknown' for row in legacy))
+        mono = [row for row in details if row['sensor_mode'] == 'mono']
+        self.assertTrue(all(row.get('pose_count') == '3' for row in mono))
+        self.assertTrue(all(row['expected_frames'] == '100' for row in mono))
+        self.assertTrue(all(row.get('camera') == '/missing/mono.yaml' for row in mono))
+        self.assertTrue(all(row.get('executable') == '/missing/mono' for row in mono))
+        self.assertTrue(all(row.get('evaluation_gt') == '/saved/gt_tum.txt' for row in mono))
+        self.assertTrue(all('关键帧' in row.get('sampling_note', '') for row in mono))
+        rmse = self.csv_rows('dataset_A_rmse_summary.csv')
+        self.assertEqual({row['sensor_mode'] for row in rmse}, {'mono', 'stereo'})
+        self.assertIn('dataset_A/ORBSLAM2/mono', terminal)
+        book = load_workbook(self.output / 'tables/rmse_all.xlsx')
+        try:
+            rows = list(book['重复运行汇总'].values)
+            fields = rows[0]
+            mode_index = fields.index('sensor_mode')
+            self.assertEqual({row[mode_index] for row in rows[1:]}, {'mono', 'stereo'})
+        finally:
+            book.close()
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+
+    def test_report_only_counts_explicit_modes_without_accessing_runtime_paths(self):
+        self.config.write_text(yaml.safe_dump(dict(output_dir='out', algorithms=dict(
+            ORBSLAM2=dict(executable=dict(mono=dict(enabled=1, path='/missing/mono'),
+                                         rgbd=dict(enabled=1, path='/missing/rgbd')))), datasets=[
+            dict(scene='dataset_A', input_mode='rgbd', runs=dict(ORBSLAM2=2))])))
+        for mode, alignment, kind in (('mono', 'sim3', 'keyframe'), ('rgbd', 'se3', 'frame')):
+            for row in experiment([1, 2], [.5, 1]):
+                self.save(dict(row, sensor_mode=mode, evo_alignment=alignment, trajectory_kind=kind))
+        self.report_only()
+        summaries = self.csv_rows('dataset_A_rmse_summary.csv')
+        self.assertEqual({row['sensor_mode'] for row in summaries}, {'mono', 'rgbd'})
+        self.assertTrue(all(row['expected_runs'] == '2' for row in summaries))
+        self.assertTrue(all(not row['warning'] for row in summaries))
+
+    def test_tolerance_status_and_colors_match_terminal_csv_excel_and_rounds(self):
+        items = experiment([1, 2, 3, 4, 5], [1.33, 2.33, 3.33, 4.33, 5.33])
         for row in items:
             self.save(row)
         before = {p: p.read_bytes() for p in self.output.rglob('result.json')}
         terminal = self.report_only()
         self.assertIn('OFF Fluctuation dataset_A/ORBSLAM2: 4.000000 m', terminal)
-        self.assertIn('Median Delta RMSE dataset_A/ORBSLAM2: +3.000000 m', terminal)
-        self.assertIn('WITHIN_BASELINE_FLUCTUATION | 在OFF自身波动幅度内 [GREEN]', terminal)
+        self.assertIn('Median Delta RMSE dataset_A/ORBSLAM2: +0.330000 m', terminal)
+        self.assertIn('WITHIN_BASELINE_TOLERANCE | RMSE增幅不超过11% [GREEN]', terminal)
+        self.assertIn('RMSE Limit dataset_A/ORBSLAM2: ON Median <= 3.330000 m', terminal)
         summary = self.csv_rows('dataset_A_summary.csv')[0]
         legacy, = self.csv_rows('dataset_A_rmse_summary.csv')
         for row in (summary, legacy):
-            self.assertEqual(row['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
-            self.assertEqual(row['evaluation_message'], '在OFF自身波动幅度内')
+            self.assertEqual(row['evaluation_status'], 'WITHIN_BASELINE_TOLERANCE')
+            self.assertEqual(row['evaluation_message'], 'RMSE增幅不超过11%')
             self.assertEqual(row['evaluation_color'], 'green')
+            self.assertAlmostEqual(float(row['rmse_limit_m']), 3.33)
+            self.assertEqual(float(row['rmse_tolerance_pct']), 11)
             self.assertEqual(float(row['off_fluctuation']), 4)
             self.assertAlmostEqual(float(row['off_fluctuation_pct']), 400/3)
         rounds = self.csv_rows('dataset_A.csv')
@@ -486,7 +734,10 @@ class ReportExportTest(unittest.TestCase):
                     self.assertEqual(sheet.cell(2, fields[field]).value, summary[field])
                     self.assertEqual(sheet.cell(2, fields[field]).fill.fgColor.rgb[-6:], 'C6EFCE')
                 rate = sheet.cell(2, fields['change_percent'])
-                self.assertEqual(rate.fill.fgColor.rgb[-6:], 'C6EFCE')
+                if title == '重复运行汇总':
+                    self.assertEqual(rate.fill.fgColor.rgb[-6:], 'C6EFCE')
+                else:
+                    self.assertIsNone(rate.fill.fill_type)
                 self.assertIn('+', rate.number_format)
                 self.assertIn('−', rate.number_format)
                 self.assertIn('%', rate.number_format)
@@ -503,7 +754,7 @@ class ReportExportTest(unittest.TestCase):
         terminal = self.report_only()
         summary = self.csv_rows('dataset_A_summary.csv')[0]
         self.assertEqual(summary['expected_runs'], '3')
-        self.assertEqual(summary['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
+        self.assertEqual(summary['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
         self.assertEqual(summary['warning'], '')
         self.assertIn('OFF 3/3、ON 3/3', terminal)
         self.assertNotIn('警告', terminal)
@@ -559,15 +810,23 @@ class ReportExportTest(unittest.TestCase):
         rmse = self.csv_rows('dataset_A_summary.csv')[0]
         self.assertEqual(float(rmse['off_median']), 6)
         self.assertEqual(float(rmse['on_median']), 9)
+        self.assertAlmostEqual(float(rmse['off_mean']), 204.4)
+        self.assertAlmostEqual(float(rmse['on_mean']), 608.2)
         self.assertEqual(float(rmse['delta']), 3)
         self.assertEqual(float(rmse['change_percent']), 50)
+        self.assertEqual(rmse['aggregation'], 'median')
+        self.assertEqual(float(rmse['off_value']), 6)
+        self.assertEqual(float(rmse['on_value']), 9)
         self.assertEqual(rmse['off_success_count'], '5')
         self.assertEqual(rmse['on_success_count'], '5')
         self.assertEqual(rmse['warning'], '')
-        self.assertFalse(any('mean' in field for field in rmse))
+        self.assertIn('off_mean', rmse)
+        self.assertIn('on_mean', rmse)
         legacy, = self.csv_rows('dataset_A_rmse_summary.csv')
         self.assertEqual(float(legacy['off_rmse_median_m']), 6)
         self.assertEqual(float(legacy['on_rmse_median_m']), 9)
+        self.assertAlmostEqual(float(legacy['off_rmse_mean_m']), 204.4)
+        self.assertAlmostEqual(float(legacy['on_rmse_mean_m']), 608.2)
         self.assertEqual(float(legacy['delta_rmse_m']), 3)
         self.assertEqual(float(legacy['change_percent']), 50)
         raw = self.csv_rows('dataset_A_details.csv')
@@ -576,15 +835,15 @@ class ReportExportTest(unittest.TestCase):
         try:
             sheet = book['重复运行汇总']
             fields = {cell.value: cell.column for cell in sheet[1]}
-            for field in ('off_median', 'on_median', 'delta', 'change_percent'):
+            for field in ('off_mean', 'on_mean', 'off_median', 'on_median', 'delta', 'change_percent'):
                 self.assertAlmostEqual(sheet.cell(2, fields[field]).value, float(rmse[field]))
-            self.assertEqual(sheet.cell(2, fields['comparison']).fill.fgColor.rgb[-6:], 'C6EFCE')
-            self.assertEqual(rmse['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
+            self.assertEqual(sheet.cell(2, fields['comparison']).fill.fgColor.rgb[-6:], 'FFC7CE')
+            self.assertEqual(rmse['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
         finally:
             book.close()
         self.assertEqual(before, {p: p.read_bytes() for p in before})
 
-    def test_excel_comparison_uses_difference_of_medians_not_median_of_differences(self):
+    def test_excel_comparison_uses_median_direction_even_when_mean_direction_differs(self):
         pairs = ((1, 4), (2, 1), (100, 99), (3, 2), (200, 199))
         for run, pair in enumerate(pairs, start=1):
             for mode, value in enumerate(pair):
@@ -600,8 +859,8 @@ class ReportExportTest(unittest.TestCase):
             sheet = book['重复运行汇总']
             fields = {cell.value: cell.column for cell in sheet[1]}
             for field in ('comparison', 'change_summary', 'delta', 'change_percent'):
-                self.assertEqual(sheet.cell(2, fields[field]).fill.fgColor.rgb[-6:], 'C6EFCE')
-            self.assertEqual(row['evaluation_status'], 'WITHIN_BASELINE_FLUCTUATION')
+                self.assertEqual(sheet.cell(2, fields[field]).fill.fgColor.rgb[-6:], 'FFC7CE')
+            self.assertEqual(row['evaluation_status'], 'EXCEEDS_BASELINE_TOLERANCE')
             self.assertIsNone(sheet.cell(2, fields['on_median']).fill.fill_type)
         finally:
             book.close()
@@ -725,11 +984,14 @@ class ReportExportTest(unittest.TestCase):
             self.assertIsNone(summary.cell(2, fields['off_median']).fill.fill_type)
             self.assertEqual(summary.cell(2, fields['warning']).fill.fgColor.rgb[-6:], 'FFF2CC')
             self.assertTrue(summary.cell(2, fields['change_summary']).alignment.wrap_text)
-            self.assertEqual(book['dataset_A']['H2'].fill.fgColor.rgb[-6:], 'E7E6E6')
-            self.assertEqual(book['dataset_A']['H3'].fill.fgColor.rgb[-6:], 'E7E6E6')
+            comparisons = book['dataset_A']
+            comparison_fields = {cell.value: cell.column for cell in comparisons[1]}
+            self.assertIsNone(comparisons.cell(2, comparison_fields['comparison']).fill.fill_type)
+            self.assertIsNone(comparisons.cell(3, comparison_fields['comparison']).fill.fill_type)
             metrics = book['EVO逐轮指标']
-            self.assertEqual(metrics['E4'].value, '中位误差下降')
-            self.assertIsNone(metrics['E4'].fill.fill_type)
+            metric_fields = {cell.value: cell.column for cell in metrics[1]}
+            self.assertEqual(metrics.cell(4, metric_fields['comparison']).value, '中位误差下降')
+            self.assertIsNone(metrics.cell(4, metric_fields['comparison']).fill.fill_type)
         finally:
             book.close()
 

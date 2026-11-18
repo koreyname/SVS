@@ -52,7 +52,7 @@ In this example, the attacked run exhibits erroneous loop associations and a fol
 
 ## 🧩 Supported SLAM Systems
 
-| SLAM system | Role | Confirmed SVS integration in this repository | KITTI Stereo / RGB-D runner |
+| SLAM system | Role | Confirmed SVS integration in this repository | KITTI Stereo / RGB-D single-run launcher |
 | --- | --- | --- | --- |
 | ORB-SLAM2 | Primary SVS research platform | Multi-scale/texture/temporal assessment, weighted geometry and BA, loop-risk gate | [run_orbslam2.sh](scripts/run_orbslam2.sh): `kitti` / `rgbd`; both support headless |
 | ORB-SLAM3 | Additional visual SLAM implementation | Feature-reliability assessment, weighted geometry and BA, loop-risk gate | [run_orbslam3.sh](scripts/run_orbslam3.sh): `kitti` requires Viewer; `rgbd` supports headless |
@@ -155,19 +155,44 @@ done
 
 Both runs use independent configurations without changing root `args.yaml`. The other two runners also accept `--args-yaml`. Optional MotionGuard is disabled in the current configuration.
 
-### G. Batch Experiments
+### G. Batch Experiments: Mono, Stereo, and RGB-D
 
-[run_batch_experiments.sh](scripts/run_batch_experiments.sh) schedules repeated OFF/ON runs, evaluates trajectories with evo APE RMSE, and exports CSV/Excel summaries. Prepare a Python evaluation environment with the [batch requirements](scripts/batch_requirements.txt), then copy the plan **within `scripts/`** to preserve its relative paths:
+[run_batch_experiments.sh](scripts/run_batch_experiments.sh) runs each enabled sensor mode independently, repeats SVS OFF/ON trials, evaluates trajectories with evo APE, and exports CSV/Excel summaries. Prepare the [batch evaluation environment](scripts/README.md#2-环境与解释器), then copy the plan **within `scripts/`** to preserve its relative paths:
 
 ```bash
 cp scripts/batch_experiments.yaml scripts/my_batch.yaml
-# Edit my_batch.yaml: dataset paths, GT, matching cameras, enabled algorithms,
-# run counts, and a new output_dir. Paths in the plan are relative to the YAML.
+# Edit dataset/GT paths, matching cameras, mode switches, run counts,
+# and a new output_dir. Paths in the YAML are relative to that file.
 bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml --check
 bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml
+
+# Rebuild reports from saved results without starting SLAM or evo.
+bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml --report-only
 ```
 
-The runner uses `.venv-eval/bin/python` when available; set `PYTHON_BIN` for another prepared environment. The plan uses independent `scripts/batch_args.yaml` and per-run copies. See the [batch reference](scripts/README.md#7-run_batch_experimentssh%E8%87%AA%E5%8A%A8%E8%BF%90%E8%A1%8C%E5%B9%B6%E7%94%9F%E6%88%90-rmse-%E8%A1%A8%E6%A0%BC) for setup, trajectory formats, resuming, and report options.
+The runner uses `.venv-eval/bin/python` when available; set `PYTHON_BIN` for another prepared environment. It freezes the independent `scripts/batch_args.yaml` template in the output directory and creates per-task OFF/ON copies.
+
+The supplied plan currently runs ORB-SLAM2 on TUM sequences freiburg1_room, freiburg2_xyz, freiburg3_nostructure_texture_near_withloop, and freiburg3_structure_texture_near in mono/RGB-D modes. Each mode repeats five times per defense state; ORB-SLAM3 and DynaSLAM have zero runs. With OFF/ON enabled this gives 80 tasks. Configure each algorithm under `executable.mono`, `.stereo`, and `.rgbd`, with `enabled: 0|1` and `path`. A path may be a scalar or a layout map such as `{rgbd: mono_tum_path, kitti: mono_kitti_path}`. Dataset `input_mode: rgbd|kitti` describes the **directory layout**: TUM layouts support mono/RGB-D, and KITTI layouts support mono/stereo. Optional dataset `modes` overrides algorithm switches; omitted keys inherit them. Without overrides, only enabled modes applicable to that layout run. `runs: 0` skips an algorithm.
+
+For example, in a TUM dataset entry, enable mono alongside RGB-D and choose its calibration explicitly:
+
+```yaml
+input_mode: rgbd
+modes: {mono: 1, stereo: 0, rgbd: 1}
+camera:
+  ORBSLAM2:
+    default: ../src/ORBSLAM2/Examples/RGB-D/TUM1.yaml
+    mono: ../src/ORBSLAM2/Examples/Monocular/TUM1.yaml
+runs: {ORBSLAM2: 5}
+```
+
+This fragment assumes the algorithm's mode paths are configured. It creates **20 tasks**: 2 sensor modes × 5 runs × 2 defense states. A camera path string may also be shared across all algorithms/modes, or `camera.<algorithm>: path` across that algorithm's modes. Mode-specific values override `default`; the runner does not replace calibration files automatically. The guide includes a [complete mixed TUM mono/RGB-D and KITTI mono/stereo plan](scripts/README.md#72-模式开关相机与完整配置), including task counts and the existing plan's calibration selections that need manual verification.
+
+Evaluation follows the sensor mode: **mono uses Sim(3), `-a -s`; stereo/RGB-D use SE(3), `-a`**. The deprecated global `evo_alignment` is ignored, with a notice when it conflicts with the mode rule. Mono defaults to TUM `KeyFrameTrajectory.txt` with `trajectory_kind: keyframe`; stereo/RGB-D keep their frame-trajectory defaults. Declare custom output format, filename, or sampling type at the mode node. Set `gt_format` for the selected source GT; KITTI GT is converted to timestamped TUM GT inside the task directory when needed, including default KITTI mono evaluation. Source datasets and GT remain read-only.
+
+ORB-SLAM2 now provides `mono_tum_headless` and `mono_kitti_headless`; the supplied batch plan uses them for mono. These targets share the original mono sources and disable the Viewer at compile time; the original `mono_tum` / `mono_kitti` still open it. Follow the [headless build commands](scripts/README.md#72-模式开关相机与完整配置) before enabling mono. OpenCV/Pangolin libraries remain build/runtime dependencies, but headless programs do not require a display. ORB-SLAM3 and DynaSLAM mono entries still require their native Viewer. TUM mono requires `rgb.txt` with its standard three comment-header lines and RGB images; KITTI mono only needs `times.txt` and `image_0`. A successful keyframe evaluation confirms the saved keyframe trajectory passed checks and evo, **not continuous tracking of every input frame**.
+
+Outputs are isolated at `runs/<scene>/<algorithm>/<sensor_mode>/<round>/defense_<0|1>/`. Reports, OFF/ON comparisons, and resume state remain separate for each sensor mode and record alignment and trajectory type. Use a new `output_dir` after changing experimental conditions; old output directories remain available for `--report-only`. See the [batch reference](scripts/README.md#7-run_batch_experimentssh自动运行并生成-rmse-表格) for mode overrides, GT formats, DynaSLAM parameters, validation, and reporting rules. These batch modes do not expand the single-run launchers' CLI.
 
 ## 📦 Datasets
 
@@ -182,7 +207,9 @@ We use **KITTI Odometry** and **TUM RGB-D** to evaluate SVS stability in normal 
 - [KITTI Odometry](https://www.cvlibs.net/datasets/kitti/eval_odometry.php): rectified stereo sequences 00, 01, 04, and 05.
 - [TUM RGB-D](https://cvg.cit.tum.de/data/datasets/rgbd-dataset): RGB-D sequences `freiburg1_room`, `freiburg3_nostructure_texture_near_withloop`, and `freiburg3_structure_texture_near`.
 
-For each sequence, **ORB-SLAM2** is evaluated over five independent runs with SVS OFF and five with SVS ON. All five runs in each mode have valid evaluation results. We report the **median of the five evo APE RMSE values**, in meters (lower is better). Change is `(ON median − OFF median) / OFF median × 100%`. The **OFF fluctuation amplitude** is the maximum minus the minimum RMSE across the five original ORB-SLAM2 runs without SVS.
+Current batch reports compare the **median of the N per-run evo APE RMSE values** for each scene, algorithm and sensor mode. Sort the numeric RMSE values and select the middle value, or average the two middle values for even N. Clean is the same group's SVS OFF median. Complete, compatible groups are green when `ON median <= OFF median × 1.11` (including decreases and exactly +11%); larger increases are red. Missing, failed, excess or conflicting runs prevent a formal passing result and are gray. Means, min, max, standard deviation and the OFF range remain diagnostic values. CSV, XLSX and terminal output use this same rule; saved results can be re-exported with `--report-only` without rerunning SLAM/EVO.
+
+The historical benchmark table below records five valid independent runs with SVS OFF and five with SVS ON per sequence, reporting the median evo APE RMSE in meters. Its change is `(ON median − OFF median) / OFF median × 100%`; OFF fluctuation is the maximum minus the minimum RMSE.
 
 | Benchmark | Sequence | SVS OFF median RMSE (m) | SVS ON median RMSE (m) | Change | OFF fluctuation amplitude (m) |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -194,7 +221,7 @@ For each sequence, **ORB-SLAM2** is evaluated over five independent runs with SV
 | TUM RGB-D | `freiburg3_nostructure_texture_near_withloop` | 0.017492 | 0.012333 | −29.49% | 0.009430 |
 | TUM RGB-D | `freiburg3_structure_texture_near` | 0.012030 | 0.009346 | −22.31% | 0.003062 |
 
-Unmodified ORB-SLAM2 itself exhibits upward and downward RMSE fluctuations across repeated runs. Relative to this baseline, **all increases in median RMSE after enabling SVS remain within the original ORB-SLAM2 fluctuation amplitude**. Median RMSE decreases on the other four sequences. These median results support SVS stability in normal scenes relative to the baseline's inherent run-to-run variation.
+In these historical results, three median increases lie within the recorded OFF ranges, and four sequence medians decrease. The current +11% rule evaluates the ON/OFF medians directly; the OFF range describes variation and does not change the threshold.
 
 ## 📁 Repository Structure
 
@@ -219,7 +246,7 @@ SLAM/
 | [run_orbslam2.sh](scripts/run_orbslam2.sh) | ORB-SLAM2 KITTI Stereo / RGB-D runner |
 | [run_orbslam3.sh](scripts/run_orbslam3.sh) | ORB-SLAM3 KITTI Stereo / RGB-D runner |
 | [run_dynaslam_full.sh](scripts/run_dynaslam_full.sh) | DynaSLAM with Mask R-CNN and supported dynamic-scene processing |
-| [run_batch_experiments.sh](scripts/run_batch_experiments.sh) | Repeated experiments, evo evaluation, and reports |
+| [run_batch_experiments.sh](scripts/run_batch_experiments.sh) | Mono/stereo/RGB-D repeated experiments, evo evaluation, and reports |
 | [setup_ubuntu2004.sh](scripts/setup_ubuntu2004.sh) | Core Ubuntu dependencies and local Pangolin build |
 | [setup_dynaslam_full.sh](scripts/setup_dynaslam_full.sh) | DynaSLAM runtime, model preparation, and build |
 

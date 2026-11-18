@@ -38,7 +38,7 @@ int main(int argc, char **argv)
 {
     if(argc != 4)
     {
-        cerr << endl << "Usage: ./mono_tum path_to_vocabulary path_to_settings path_to_sequence" << endl;
+        cerr << endl << "Usage: " << argv[0] << " path_to_vocabulary path_to_settings path_to_sequence" << endl;
         return 1;
     }
 
@@ -51,7 +51,13 @@ int main(int argc, char **argv)
     int nImages = vstrImageFilenames.size();
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
-    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::MONOCULAR,true);
+#ifdef ORB_SLAM2_HEADLESS
+    const bool useViewer = false;
+#else
+    const bool useViewer = true;
+#endif
+    cout << "Viewer: " << (useViewer ? "enabled" : "disabled") << endl;
+    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::MONOCULAR,useViewer);
 
     // Vector for tracking time statistics
     vector<float> vTimesTrack;

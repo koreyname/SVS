@@ -1,5 +1,6 @@
 # Python dependencies for batch evaluation and CSV/XLSX reports.
 evo==1.30.0
 numpy
+scipy
 PyYAML
 openpyxl

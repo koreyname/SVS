@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
@@ -65,10 +66,35 @@ class ManualGroundTruthTest(unittest.TestCase):
         self.write_plan()
         self.evo_commands = []
         self.slam_commands = []
+        self.slam_log_text = 'Synthetic complete trajectory\n'
+        self.slam_log_override = None
+        self.tracking_samples = None
+        self.separate_tracking_log = False
+        self.slam_error = None
         self.estimated_text = TRAJECTORY
         self.estimated_name = 'CameraTrajectory.txt'
         self.evo_stats = dict(rmse=.25, mean=.2, median=.18, std=.15,
                               min=.01, max=.5, sse=.1875)
+
+    def tracking_log(self):
+        if self.slam_log_override is not None:
+            return self.slam_log_override
+        samples = self.tracking_samples
+        if samples is None:
+            times = (0, .1, .2) if self.plan['datasets'][0].get('input_mode') == 'kitti' else (1, 2, 3)
+            samples = [(t, 'OK') for t in times]
+        return '[Tracking] state_reporting=2\n' + self.slam_log_text + ''.join(
+            f'[Tracking] frame timestamp={t} state={state}\n' for t, state in samples)
+
+    def configure_tum_frames(self, times):
+        for i, _ in enumerate(times, 1):
+            for name in ('rgb', 'depth'):
+                (self.dataset / name / f'{i}.png').touch()
+        (self.dataset / 'associations.txt').write_text(''.join(
+            f'{t} rgb/{i}.png {t} depth/{i}.png\n' for i, t in enumerate(times, 1)))
+        self.estimated_text = ''.join(f'{t} {i} 0 0 0 0 0 1\n' for i, t in enumerate(times))
+        self.gt.write_text(self.estimated_text)
+        self.tracking_samples = [(t, 'OK') for t in times]
 
     def write_plan(self):
         self.config.write_text(yaml.safe_dump(self.plan))
@@ -82,7 +108,14 @@ class ManualGroundTruthTest(unittest.TestCase):
         if command[0] == str(self.executable):
             self.slam_commands.append(command)
             (folder / self.estimated_name).write_text(self.estimated_text)
-            log.write_text('Synthetic complete trajectory\n')
+            if self.separate_tracking_log:
+                self.assertEqual(env.get('ORB_SLAM_TRACKING_STDOUT'), '0')
+                (folder / 'tracking_states.log').write_text(self.tracking_log())
+                log.write_text('Viewer: disabled\nCamera Parameters:\n')
+            else:
+                log.write_text(self.tracking_log())
+            if self.slam_error is not None:
+                raise self.slam_error
         elif command[0] == str(self.python.with_name('evo_ape')):
             self.evo_commands.append(command)
             archive_path = command[command.index('--save_results') + 1]
@@ -142,6 +175,18 @@ class ManualGroundTruthTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.load_plan()
 
+    def test_tum_gt_duplicate_handling_still_rejects_invalid_references(self):
+        for content in (
+                '1 0 0 0 0 0 0 1\n3 2 0 0 0 0 0 1\n2 1 0 0 0 0 0 1\n',
+                TRAJECTORY.replace('2 1 0 0 0 0 0 1\n',
+                                   '2 1 0 0 0 0 0 1\n2 1 0 0 0 0 0 2\n'),
+                '1 0 0 0 0 0 0 1\n' * 2 + '2 1 0 0 0 0 0 1\n' * 2,
+                '1 0 0 0 0 0 0 1\n' * 3):
+            with self.subTest(content=content):
+                self.gt.write_text(content)
+                with self.assertRaises(ValueError):
+                    self.load_plan()
+
     def test_evaluation_uses_selected_gt_without_writing_dataset(self):
         (self.dataset / 'CamGT.txt').write_text('Unselected legacy GT\n')
         (self.dataset / 'odom.txt').write_text('Do not convert this file\n')
@@ -149,10 +194,12 @@ class ManualGroundTruthTest(unittest.TestCase):
                   for path in self.dataset.rglob('*') if path.is_file()}
         self.assertEqual(self.run_batch(), 0)
         self.assertEqual(len(self.evo_commands), 1)
-        self.assertEqual(self.evo_commands[0][2], str(self.gt))
+        reference = Path(self.evo_commands[0][2])
+        self.assertNotEqual(reference, self.gt)
+        np.testing.assert_allclose(np.loadtxt(reference), np.loadtxt(self.gt))
         self.assertIn('-a', self.evo_commands[0])
         self.assertNotIn('-s', self.evo_commands[0])
-        result = self.root / 'out/runs/sample/ORBSLAM2/001/defense_0/result.json'
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
         saved = json.loads(result.read_text())
         self.assertEqual(saved['gt'], str(self.gt))
         self.assertEqual(saved['evo_stats'], self.evo_stats)
@@ -160,6 +207,156 @@ class ManualGroundTruthTest(unittest.TestCase):
                  for path in self.dataset.rglob('*') if path.is_file()}
         self.assertEqual(after, before)
         self.assertEqual(self.gt.read_text(), TRAJECTORY)
+
+    def test_sustained_unrecovered_native_loss_fails_at_sequence_end(self):
+        self.configure_tum_frames([0, 1, 2, 4])
+        self.tracking_samples = [(0, 'OK'), (1, 'LOST'), (2, 'LOST'), (4, 'LOST')]
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '定位丢失')
+        self.assertEqual(saved['tracking_unrecovered_seconds'], 3)
+        self.assertIn('仍未恢复', saved['reason'])
+        self.assertEqual(self.evo_commands, [])
+
+    def test_recovered_native_loss_evaluates_only_real_rgbd_poses(self):
+        self.configure_tum_frames([1, 2, 3, 4])
+        self.tracking_samples = [(1, 'OK'), (2, 'LOST'), (3, 'OK'), (4, 'OK')]
+        self.estimated_text = '1 0 0 0 0 0 0 1\n3 2 0 0 0 0 0 1\n4 3 0 0 0 0 0 1\n'
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '成功')
+        self.assertEqual(saved['tracking_lost_events'], 1)
+        self.assertEqual(saved['tracking_recovered_events'], 1)
+        self.assertEqual(saved['tracking_coverage'], .75)
+        self.assertEqual(saved['pose_count'], 3)
+        self.assertEqual(len(self.evo_commands), 1)
+
+    def test_batch_reads_dedicated_tracking_log_with_clean_console(self):
+        self.separate_tracking_log = True
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '成功')
+        self.assertEqual(saved['tracking_log'], str(Path(saved['log']).with_name('tracking_states.log')))
+        self.assertNotIn('[Tracking] frame', Path(saved['log']).read_text())
+        self.assertEqual(len(self.evo_commands), 1)
+
+    def test_native_early_reset_does_not_fail_after_recovery(self):
+        self.configure_tum_frames([1, 2, 3, 4, 5])
+        self.tracking_samples = [(1, 'LOST'), (2, 'NOT_INITIALIZED'),
+                                 (3, 'OK'), (4, 'OK'), (5, 'OK')]
+        self.slam_log_text += 'Track lost soon after initialisation, reseting...\nSystem Reseting\n'
+        self.estimated_text = '3 2 0 0 0 0 0 1\n4 3 0 0 0 0 0 1\n5 4 0 0 0 0 0 1\n'
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '成功')
+        self.assertEqual(saved['tracking_reset_count'], 1)
+        self.assertEqual(len(self.evo_commands), 1)
+
+    def test_timeout_before_input_end_does_not_prove_unrecoverable_loss(self):
+        self.configure_tum_frames([0, 1, 4, 5])
+        self.tracking_samples = [(0, 'LOST'), (1, 'LOST'), (4, 'LOST')]
+        self.slam_error = subprocess.TimeoutExpired('controlled SLAM', 1)
+        self.assertEqual(self.run_batch(), 1)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '运行异常')
+        self.assertFalse(saved['tracking_complete'])
+        self.assertEqual(self.evo_commands, [])
+
+    def test_rgbd_recovery_after_reset_evaluates_final_map_without_false_pose_gap(self):
+        self.configure_tum_frames([0, 1, 2, 3, 4, 5])
+        self.slam_log_override = ('[Tracking] state_reporting=2\n'
+            '[Tracking] frame timestamp=0 state=OK\n'
+            '[Tracking] frame timestamp=1 state=LOST\n'
+            'Track lost soon after initialisation, reseting...\nSystem Reseting\n'
+            '[Tracking] frame timestamp=2 state=NOT_INITIALIZED\n'
+            '[Tracking] frame timestamp=3 state=OK\n'
+            '[Tracking] frame timestamp=4 state=OK\n'
+            '[Tracking] frame timestamp=5 state=OK\n')
+        self.estimated_text = '3 3 0 0 0 0 0 1\n4 4 0 0 0 0 0 1\n5 5 0 0 0 0 0 1\n'
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '成功')
+        self.assertEqual(saved['tracking_tracked_frames'], 4)
+        self.assertEqual(saved['tracking_final_map_tracked_frames'], 3)
+        self.assertEqual(saved['pose_count'], 3)
+        self.assertEqual(len(self.evo_commands), 1)
+
+    def test_complete_terminal_loss_is_preserved_after_shutdown_timeout(self):
+        self.configure_tum_frames([0, 1, 2, 4])
+        self.tracking_samples = [(0, 'OK'), (1, 'LOST'), (2, 'LOST'), (4, 'LOST')]
+        self.slam_error = subprocess.TimeoutExpired('controlled SLAM', 1)
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '定位丢失')
+        self.assertEqual(saved['tracking_unrecovered_seconds'], 3)
+        self.assertEqual(self.evo_commands, [])
+
+    def test_tracking_threshold_is_validated_during_preflight(self):
+        for value in (0, -1, True, float('nan'), '3'):
+            with self.subTest(value=value):
+                self.plan['tracking_lost_timeout_seconds'] = value
+                self.write_plan()
+                with self.assertRaises(ValueError):
+                    self.load_plan()
+
+    def test_unexplained_rgbd_pose_gap_is_still_rejected(self):
+        self.configure_tum_frames([1, 2, 3, 4])
+        self.estimated_text = '1 0 0 0 0 0 0 1\n3 2 0 0 0 0 0 1\n4 3 0 0 0 0 0 1\n'
+        self.assertEqual(self.run_batch(), 1)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '运行异常')
+        self.assertIn('缺失位姿', saved['reason'])
+        self.assertEqual(self.evo_commands, [])
+
+    def test_resumed_damaged_trajectory_is_an_execution_error_and_can_rerun_slam(self):
+        self.evo_stats = {}
+        self.assertEqual(self.run_batch(), 1)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '评估异常')
+        Path(saved['trajectory']).write_text('')
+        self.assertEqual(self.run_batch(), 1)
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '运行异常')
+        self.assertNotEqual(saved['phase'], 'slam_done')
+        self.assertEqual(len(self.slam_commands), 1)
+        self.evo_stats = dict(rmse=.25)
+        self.assertEqual(self.run_batch(), 0)
+        self.assertEqual(len(self.slam_commands), 2)
+
+    def test_orbslam2_heuristic_log_text_does_not_override_internal_state(self):
+        self.slam_log_text += ('pose empty\nFailed to relocalize\ntracking lost\n'
+                               'Wrong initialization, reseting...\n')
+        self.assertEqual(self.run_batch(), 0)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        self.assertEqual(json.loads(result.read_text())['status'], '成功')
+        self.assertEqual(len(self.evo_commands), 1)
+
+    def test_orbslam2_missing_native_state_reporting_is_not_assumed_success(self):
+        self.slam_log_override = 'Old build: valid trajectory, no internal state reporting\n'
+        self.assertEqual(self.run_batch(), 1)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '运行异常')
+        self.assertIn('内部跟踪状态', saved['reason'])
+        self.assertEqual(self.evo_commands, [])
+
+    def test_invalid_output_is_an_execution_error_without_native_lost_evidence(self):
+        self.estimated_text = ''
+        self.assertEqual(self.run_batch(), 1)
+        result = self.root / 'out/runs/sample/ORBSLAM2/rgbd/001/defense_0/result.json'
+        saved = json.loads(result.read_text())
+        self.assertEqual(saved['status'], '运行异常')
+        self.assertIn('轨迹', saved['reason'])
+        self.assertEqual(self.evo_commands, [])
 
     def test_singular_association_file_uses_color_paths_without_rgb_indexes(self):
         (self.dataset / 'rgb').rename(self.dataset / 'color')
@@ -216,7 +413,7 @@ class ManualGroundTruthTest(unittest.TestCase):
             str(self.root / 'camera.yaml'), str(self.dataset)])
         self.assertEqual(self.evo_commands[0][1:3], ['kitti', str(self.gt)])
         self.assertNotIn('--t_max_diff', self.evo_commands[0])
-        result = self.root / 'out/runs/sample/ORBSLAM2/001/defense_0/result.json'
+        result = self.root / 'out/runs/sample/ORBSLAM2/stereo/001/defense_0/result.json'
         saved = json.loads(result.read_text())
         self.assertEqual(saved['input_mode'], 'kitti')
         self.assertEqual(saved['trajectory_format'], 'kitti')
@@ -246,7 +443,7 @@ class ManualGroundTruthTest(unittest.TestCase):
         self.configure_kitti()
         (self.dataset / 'image_1/000002.png').unlink()
         self.assertEqual(self.run_batch(), 1)
-        saved = json.loads((self.root / 'out/runs/sample/ORBSLAM2/001/defense_0/result.json').read_text())
+        saved = json.loads((self.root / 'out/runs/sample/ORBSLAM2/stereo/001/defense_0/result.json').read_text())
         self.assertEqual(saved['status'], '运行异常')
         self.assertIn('000002.png', saved['reason'])
         self.assertFalse(self.slam_commands)

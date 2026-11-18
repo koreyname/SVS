@@ -1,13 +1,21 @@
-# RGB-D / KITTI 批量运行 + TUM / KITTI EVO RMSE + CSV/Excel。
-# 所有相对路径均相对于本文件；GT 与估计轨迹必须匹配 trajectory_format。
-# 先为每个数据集填写 path、gt 和相机配置；未安装的算法将 runs 设为 0。
+# 单目 / 双目 / RGB-D 批量运行 + 自动 EVO 对齐 + CSV/Excel。
+# 所有相对路径均相对于本文件；input_mode 表示目录布局，相机模式由 executable 选择。
+# 本次计划：Origin/hallway/tum 和 Attack/hallway_new/{01,02,03}/tum 运行 mono/rgbd。
+# 各序列 GT 使用 tum/ 同级的 cam_gt.txt，相机使用各自 tum/orbslam2.yaml。
+# ORBSLAM2 各模式、各防御状态重复 5 次；ORBSLAM3 和 DynaSLAM 均为 0 次。
+# 共 4 个数据集 × 2 种模式 × 5 次 × 2 种防御状态 = 80 个任务。
 # 保留原有实验轮数和独立 batch_args.yaml 模板，不覆盖根 args.yaml。
 # 修改 datasets 及各算法 runs 即可；0 表示不运行该组合。
-output_dir: ../result/batch_tum
+# 持续失跟踪规则使用独立目录；旧日志缺少逐帧恢复记录，不能混用。
+output_dir: ../result/batch_orbslam2_hallway_origin_attack
 args_yaml: batch_args.yaml  # 从项目 args_bask.yaml 创建的独立模板
 timeout_seconds: 1800
 evo_timeout_seconds: 120
-evo_alignment: se3  # RGB-D 默认不缩放；可改为 sim3 缩放se3
+# 使用数据集时间：末尾连续 LOST 至少 3 秒，且直到序列结束仍未恢复才判定位失败。
+tracking_lost_timeout_seconds: 3.0
+# EVO 自动选择：mono=sim3（-a -s），stereo/rgbd=se3（-a），无需全局 evo_alignment。
+# mono/rgbd 的 TUM 评价先按估计位姿时间戳插值 GT（位置线性、姿态 SLERP），不外推。
+# 插值后两者时间戳相同；此容差不用于扩大 GT 的时间覆盖范围。
 max_timestamp_difference: 0.02
 # 同一数据分别关闭/开启防御；只需关闭防御时改为 [0]
 defense_modes: [0, 1]
@@ -15,15 +23,34 @@ algorithms:
   #=========================================================================#
   ORBSLAM2:
     executable:
-      rgbd: ../src/ORBSLAM2/Examples/RGB-D/rgbd_tum_headless
-      kitti: ../src/ORBSLAM2/Examples/Stereo/stereo_kitti_headless
+      mono:
+        enabled: 1  # 本次开启单目；使用无窗口程序
+        path:
+          rgbd: ../src/ORBSLAM2/Examples/Monocular/mono_tum_headless
+          kitti: ../src/ORBSLAM2/Examples/Monocular/mono_kitti_headless
+      stereo:
+        enabled: 0
+        path: {kitti: ../src/ORBSLAM2/Examples/Stereo/stereo_kitti_headless}
+      rgbd:
+        enabled: 1
+        path: {rgbd: ../src/ORBSLAM2/Examples/RGB-D/rgbd_tum_headless}
     vocabulary: ../src/ORBSLAM2/Vocabulary/ORBvoc.txt
     extra_args: []
   #=========================================================================#
   ORBSLAM3:  # SLAM3 的目录及批量算法名为 ORBSLAM3
     executable:
-      rgbd: ../src/ORBSLAM3/Examples/RGB-D/rgbd_tum
-      kitti: ../src/ORBSLAM3/Examples/Stereo/stereo_kitti
+      mono:
+        enabled: 1
+        path:
+          rgbd: ../src/ORBSLAM3/Examples/Monocular/mono_tum
+          kitti: ../src/ORBSLAM3/Examples/Monocular/mono_kitti
+        extra_args: []  # 单目入口不支持 --no-viewer
+      stereo:
+        enabled: 0
+        path: {kitti: ../src/ORBSLAM3/Examples/Stereo/stereo_kitti}
+      rgbd:
+        enabled: 1
+        path: {rgbd: ../src/ORBSLAM3/Examples/RGB-D/rgbd_tum}
     vocabulary: ../src/ORBSLAM3/Vocabulary/ORBvoc.txt
     extra_args: {rgbd: [--no-viewer], kitti: []}
     # RGB-D 如需可视化，改为 rgbd: []；KITTI 当前固定开启窗口，需有效显示环境。
@@ -31,11 +58,18 @@ algorithms:
   #=========================================================================#
   DynaSLAM:
     executable:
-      rgbd: ../src/DynaSLAM/Examples/RGB-D/rgbd_tum_headless
-      kitti: ../src/DynaSLAM/Examples/Stereo/stereo_kitti_headless
-      # 如需可视化，把上面对应输入类型的路径替换为：
-      # rgbd: ../src/DynaSLAM/Examples/RGB-D/rgbd_tum
-      # kitti: ../src/DynaSLAM/Examples/Stereo/stereo_kitti
+      mono:
+        enabled: 1
+        path:
+          rgbd: ../src/DynaSLAM/Examples/Monocular/mono_tum
+          kitti: ../src/DynaSLAM/Examples/Monocular/mono_kitti
+      stereo:
+        enabled: 0
+        path: {kitti: ../src/DynaSLAM/Examples/Stereo/stereo_kitti_headless}
+      rgbd:
+        enabled: 1
+        path: {rgbd: ../src/DynaSLAM/Examples/RGB-D/rgbd_tum_headless}
+      # 如需可视化，把对应 path 换成同目录下不带 _headless 的程序。
     vocabulary: ../src/DynaSLAM/Vocabulary/ORBvoc.txt
     # ON 构建还需提供这个位置参数，才会实际运行 Mask R-CNN。
     extra_args: [no_save]  # 两种输入均实时推理、不缓存掩码；不要传 --no-viewer
@@ -46,85 +80,80 @@ algorithms:
     # 先执行 bash scripts/setup_dynaslam_full.sh，构建 Mask R-CNN=ON 版本。
     # KITTI 双目启用语义分割；多视图 RGB-D 几何/背景修复不适用于双目入口。
   #=========================================================================#
-# camera 可按算法覆盖；路径相对于本配置文件。
+# camera 中算法路径默认在各模式共用；如需不同 YAML，可改成：
+# camera:
+#   ORBSLAM2:
+#     default: ../src/ORBSLAM2/Examples/RGB-D/TUM1.yaml
+#     mono: ../src/ORBSLAM2/Examples/Monocular/TUM1.yaml
+# 每个数据集可增加 modes: {mono: 1, stereo: 0, rgbd: 1} 覆盖算法开关。
+# 未写 modes 时，RGB-D 布局运行已启用 mono/rgbd，KITTI 布局运行已启用 mono/stereo。
+# runs 次数分别应用于每种已启用模式、每种 defense_modes 状态。
 # RGB-D/TUM 的 path 指向单个序列：直接包含 color/（或 rgb/）、depth/ 和关联文件。
 # 自动按顺序查找 associations_tum.txt、associations.txt、association.txt（四列）。
 # 没有有效关联文件时，用该目录的 rgb.txt / depth.txt 按时间戳配对。
 # 图像目录名由关联文件中的相对路径决定；不在多个序列的外层目录中递归查找。
 datasets:
-  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_room
-    scene: freiburg1_room_clean
-    input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
-    trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
-    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_room/groundtruth.txt  # 手动指定对应格式的相机 GT，只读
-    camera:
-      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/RGB-D/TUM2.yaml
-      ORBSLAM3: ../yaml/ORBSLAM3.yaml
-      DynaSLAM: ../yaml/robot.yaml
-    # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
-    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数datasets:
-  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_nostructure_texture_near_withloop
-    scene: freiburg3_nostructure_texture_clean
-    input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
-    trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
-    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_nostructure_texture_near_withloop/groundtruth.txt # 手动指定对应格式的相机 GT，只读
-    camera:
-      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/RGB-D/TUM3.yaml
-      ORBSLAM3: ../yaml/ORBSLAM3.yaml
-      DynaSLAM: ../yaml/robot.yaml
-    # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
-    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数datasets:
-  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_structure_texture_near
-    scene: freiburg3_structure_texture_near_clean
-    input_mode: rgbd  # TUM RGB-D 图像输入；trajectory_format 只控制位姿评价格式
-    trajectory_format: tum  # tum=八列时间戳/位置/四元数；kitti=十二列位姿矩阵
-    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_structure_texture_near/groundtruth.txt # 手动指定对应格式的相机 GT，只读
-    camera:
-      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/RGB-D/TUM3.yaml
-      ORBSLAM3: ../yaml/ORBSLAM3.yaml
-      DynaSLAM: ../yaml/robot.yaml
-    # runs: {ORBSLAM2: 3, ORBSLAM3: 3, DynaSLAM: 3}
-    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}  # 0 不运行；需要运行时填写次数datasets:
-# KITTI 双目示例（启用前填写真实路径和匹配的相机标定）：
-  - path: /home/korey/my_work/datasets/dataset/sequences/07
-    input_mode: kitti
-    trajectory_format: kitti
-    gt: /home/korey/my_work/datasets/dataset/poses/07.txt
-    scene: kitti_07_clean
-    camera:
-      ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/Stereo/KITTI04-12.yaml
-      ORBSLAM3: /home/korey/my_work/SLAM/src/ORBSLAM3/Examples/Stereo/KITTI00-02.yaml
-    runs: {ORBSLAM2: 5}
-  # - path: /home/korey/my_work/datasets/dataset/sequences/00
-  #   input_mode: kitti
-  #   trajectory_format: kitti
-  #   gt: /home/korey/my_work/datasets/dataset/poses/00.txt
-  #   scene: kitti_00_clean
+  # - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_room
+  #   scene: freiburg1_room_clean
+  #   input_mode: rgbd
+  #   modes: {mono: 1, stereo: 0, rgbd: 1}
+  #   gt_format: tum
+  #   trajectory_format: tum
+  #   gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_room/groundtruth.txt
   #   camera:
-  #     ORBSLAM2: /home/korey/my_work/SLAM/src/ORBSLAM2/Examples/Stereo/KITTI00-02.yaml
-  #     ORBSLAM3: /home/korey/my_work/SLAM/src/ORBSLAM3/Examples/Stereo/KITTI00-02.yaml
-  #   runs: {ORBSLAM2: 5}
+  #     ORBSLAM2:
+  #       default: ../src/ORBSLAM2/Examples/RGB-D/TUM1.yaml
+  #       mono: ../src/ORBSLAM2/Examples/Monocular/TUM1.yaml
+  #   runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
 
-# 增加数据集示例（确认目录存在）：
-#  - path: /path/to/SLAM_dataset/Origin/hallway/01
-#    gt: /path/to/groundtruth/hallway_01.txt
-#    camera:
-#      ORBSLAM2: ../yaml/robot.yaml
-#      ORBSLAM3: ../yaml/ORBSLAM3.yaml
-#      DynaSLAM: ../yaml/robot.yaml
-#    runs: {ORBSLAM2: 5, ORBSLAM3: 2, DynaSLAM: 0}
+  - path: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum
+    scene: hallway_clean
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Origin/hallway/cam_gt.txt
+    camera:
+      ORBSLAM2:
+        default: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum/orbslam2.yaml
+        mono: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
 
-# KITTI 双目示例（启用前填写真实路径和匹配的相机标定）：
-#  - path: /path/to/dataset/sequences/04
-#    input_mode: kitti
-#    trajectory_format: kitti
-#    gt: /path/to/dataset/poses/04.txt
-#    scene: kitti_04_clean
-#    camera:
-#      ORBSLAM2: ../src/ORBSLAM2/Examples/Stereo/KITTI04-12.yaml
-#      ORBSLAM3: ../src/ORBSLAM3/Examples/Stereo/KITTI04-12.yaml
-#    runs: {ORBSLAM2: 3}
-# 如使用 KITTI headless 的八列输出，则改为以下三项并手动提供同时间基准的 TUM GT：
-#    trajectory_format: tum
-#    trajectory_file: CameraTrajectoryTUM.txt
-#    gt: /path/to/kitti_04_gt_tum.txt
+  - path: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/tum
+    scene: hallway_01_attack
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/cam_gt.txt
+    camera:
+      ORBSLAM2:
+        default: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/tum/orbslam2.yaml
+        mono: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+
+  - path: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/tum
+    scene: hallway_02_attack
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/cam_gt.txt
+    camera:
+      ORBSLAM2:
+        default: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/tum/orbslam2.yaml
+        mono: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+
+  - path: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/tum
+    scene: hallway_03_attack
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/cam_gt.txt
+    camera:
+      ORBSLAM2:
+        default: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/tum/orbslam2.yaml
+        mono: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}

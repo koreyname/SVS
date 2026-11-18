@@ -22,13 +22,36 @@
 
 #include "System.h"
 #include "Converter.h"
+#include "TrackingLog.h"
 #include <thread>
 #include <pangolin/pangolin.h>
 #include <iomanip>
+#include <locale>
+#include <sstream>
 #include <unistd.h>
 
 namespace ORB_SLAM2
 {
+
+namespace
+{
+void ReportTrackingState(const double timestamp, const int state)
+{
+    const char* name = "UNKNOWN";
+    switch(state)
+    {
+        case Tracking::NO_IMAGES_YET: name = "NO_IMAGES_YET"; break;
+        case Tracking::NOT_INITIALIZED: name = "NOT_INITIALIZED"; break;
+        case Tracking::OK: name = "OK"; break;
+        case Tracking::LOST: name = "LOST"; break;
+    }
+    std::ostringstream line;
+    line.imbue(std::locale::classic());
+    line << "[Tracking] frame timestamp=" << std::setprecision(17) << timestamp
+         << " state=" << name;
+    WriteTrackingRecord(line.str());
+}
+}
 
 System::System(const string &strVocFile, const string &strSettingsFile, const eSensor sensor,
                const bool bUseViewer):mSensor(sensor), mpViewer(static_cast<Viewer*>(NULL)), mbReset(false),mbActivateLocalizationMode(false),
@@ -168,6 +191,7 @@ cv::Mat System::TrackStereo(const cv::Mat &imLeft, const cv::Mat &imRight, const
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    ReportTrackingState(timestamp, mTrackingState);
     return Tcw;
 }
 
@@ -219,6 +243,7 @@ cv::Mat System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const doub
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    ReportTrackingState(timestamp, mTrackingState);
     return Tcw;
 }
 
@@ -270,6 +295,7 @@ cv::Mat System::TrackMonocular(const cv::Mat &im, const double &timestamp)
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    ReportTrackingState(timestamp, mTrackingState);
 
     return Tcw;
 }
