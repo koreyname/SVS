@@ -99,9 +99,9 @@ struct PatchDefenseConfig
     float w_floor = 0.001f;
     float safe_weight_threshold = 0.5f;
     float tau_safe = 0.3f;
-    float loop_cover_reject = 0.05f;      // 覆盖率低于此直接拒绝
-    float loop_cover_no_kl = 0.20f;       // 覆盖率低于此跳过 KL，仅看 safeRatio
-    float loop_cover_loose = 0.35f;       // 覆盖率低于此使用宽松 KL
+    float loop_cover_reject = 0.05f;      // 覆盖率 <= 此值直接拒绝
+    float loop_cover_no_kl = 0.20f;       // 覆盖率 > 此值跳过 KL；(reject, no_kl] 审查 KL
+    float loop_cover_loose = 0.35f;       // 仅在 KL 审查区间内：<= 此值宽松，否则严格
     float loop_kl_loose = 1.0f;           // 宽松 KL 阈值
     float loop_kl_strict = 0.4f;          // 严格 KL 阈值
     int histogram_bins = 8;

@@ -1,48 +1,46 @@
 %YAML:1.0
 
+# KL 审查窗口：(loop_cover_reject, loop_cover_no_kl]；高于上界跳过 KL。
+# safeRatio 和滞回许可仍需通过；此前旧逻辑的实测结果不代表本逻辑。
+
 # 最优参数配置
-# 生成时间: 2026-11-03T19:46:04.828446
+# 生成时间: 2025-12-28T16:44:26.539212
 # 优化方法: bayesian
-# 最优损失: 0.643591
-# 选择规则: 保留截至本阶段已评估的最低综合损失；只有严格降低才替换
-# 最佳来源阶段: /home/korey/sda1_data/my_work/SLAM/optimization_hierarchical_kitti00_hallway03/stage_P5
-# 最佳来源试验: bayesian_0018
-# 本阶段最优损失: 0.643591
-# 基线 ATE (干净): 0.9167 m
-# 基线 ATE (攻击): 10.1356 m
-# 优化后 ATE (干净): 0.9004 m
-# 优化后 ATE (攻击): 0.5439 m
+# 最优损失: 1.716355
+# 基线 ATE (干净): 1.5695 m
+# 基线 ATE (攻击): 6.8711 m
 #
 # 优化的参数:
-#   patch_defense.candidate_score_threshold: 0.4812
-#   patch_defense.candidate_weight_density: 1.4201
-#   patch_defense.candidate_weight_descriptor: 0.2304
-#   patch_defense.candidate_weight_orientation: 0.5391
-#   patch_defense.lambda_context: 1.8461
-#   patch_defense.alpha_texture: 0.5413
-#   patch_defense.alpha_orientation: 0.8224
-#   patch_defense.orientation_threshold: 1.2700
-#   patch_defense.ema_alpha_density: 0.6631
-#   patch_defense.ema_alpha_descriptor: 0.7907
-#   patch_defense.burst_lambda_density: 1.9426
-#   patch_defense.burst_lambda_descriptor: 1.5995
-#   patch_defense.eta_temporal: 1.2756
-#   patch_defense.k_mask_weight: 2.8043
-#   patch_defense.k_temp_weight: 3.4706
-#   patch_defense.k_risk_mask: 1.3657
-#   patch_defense.weight_mask: 1.2327
-#   patch_defense.weight_temp: 1.3634
-#   patch_defense.w_min: 0.0634
-#   patch_defense.safe_weight_threshold: 0.4195
-#   patch_defense.tau_safe: 0.3564
-#   patch_defense.loop_kl_loose: 2.2367
-#   patch_defense.loop_kl_strict: 0.1149
-#   patch_defense.density_quantile: 0.4922
-#   patch_defense.descriptor_quantile: 0.4371
-#   patch_defense.descriptor_high_quantile: 0.8830
-#   patch_defense.orientation_quantile: 0.1348
+#   patch_defense.candidate_score_threshold: 0.3088
+#   patch_defense.candidate_weight_density: 2.9237
+#   patch_defense.candidate_weight_descriptor: 0.6871
+#   patch_defense.candidate_weight_orientation: 0.3456
+#   patch_defense.lambda_context: 1.5918
+#   patch_defense.alpha_texture: 1.1885
+#   patch_defense.alpha_orientation: 0.6168
+#   patch_defense.orientation_threshold: 1.8422
+#   patch_defense.ema_alpha_density: 0.9058
+#   patch_defense.ema_alpha_descriptor: 0.7652
+#   patch_defense.burst_lambda_density: 1.1612
+#   patch_defense.burst_lambda_descriptor: 1.0644
+#   patch_defense.eta_temporal: 0.3936
+#   patch_defense.k_mask_weight: 2.9614
+#   patch_defense.k_temp_weight: 3.2995
+#   patch_defense.k_risk_mask: 4.1247
+#   patch_defense.weight_mask: 1.1861
+#   patch_defense.weight_temp: 1.4301
+#   patch_defense.w_min: 0.0825
+#   patch_defense.safe_weight_threshold: 0.3538
+#   patch_defense.tau_safe: 0.3793
+#   patch_defense.loop_kl_loose: 1.4513
+#   patch_defense.loop_kl_strict: 0.3973
+#   patch_defense.density_quantile: 0.7065
+#   patch_defense.descriptor_quantile: 0.2045
+#   patch_defense.descriptor_high_quantile: 0.8868
+#   patch_defense.orientation_quantile: 0.1708
 
 use_patch_defense: 1
+
 patch_defense:
   enable_risk_mask: 1
   risk_mask_scope: 1
@@ -51,10 +49,10 @@ patch_defense:
   enable_descriptor_stat: 1
   enable_orientation_stat: 1
   enable_pyramid_risk: 1
-  enable_temporal_consistency: 1
+  enable_temporal_consistency: 0
   temporal_scope: 1
-  enable_weighted_frontend: 1
-  enable_weighted_ba: 1
+  enable_weighted_frontend: 0
+  enable_weighted_ba: 0
   enable_loop_defense: 1
   defense_orbslam2_lost_policy: 1
   enable_motion_guard: 0
@@ -76,37 +74,37 @@ patch_defense:
   grid_size: 14
   entropy_bins: 32
   context_radius: 3
-  lambda_context: 1.8460956178879429
-  alpha_texture: 0.5412548228199682
-  alpha_orientation: 0.8224206206011115
+  lambda_context: 1.5917970581178922
+  alpha_texture: 1.1884789730384255
+  alpha_orientation: 0.6167627213953895
   orientation_bins: 16
-  orientation_threshold: 1.2699518466370776
+  orientation_threshold: 1.8422296861831535
   gaussian_kernel: 7
   gaussian_sigma: 1
   dilation_iterations: 1
   multi_scale_cells: [8, 12]
-  density_quantile: 0.49222368017441553
-  descriptor_quantile: 0.43708407440151825
-  descriptor_high_quantile: 0.883039861170343
-  orientation_quantile: 0.134774759948306
+  density_quantile: 0.7065453384174173
+  descriptor_quantile: 0.20450078151039686
+  descriptor_high_quantile: 0.8868375671368867
+  orientation_quantile: 0.17080593382046866
   orient_min_points: 3
-  candidate_score_threshold: 0.48115906633482064
-  candidate_weight_density: 1.4200834466600067
-  candidate_weight_descriptor: 0.23035516297787487
-  candidate_weight_orientation: 0.5391044881943862
-  ema_alpha_density: 0.6630854058543991
-  ema_alpha_descriptor: 0.7907467570118798
-  burst_lambda_density: 1.9425510765926952
-  burst_lambda_descriptor: 1.5995172075897972
-  eta_temporal: 1.275607870600707
+  candidate_score_threshold: 0.308817952996717
+  candidate_weight_density: 2.923658228809945
+  candidate_weight_descriptor: 0.6870714097926528
+  candidate_weight_orientation: 0.3456298123135516
+  ema_alpha_density: 0.9057874035113538
+  ema_alpha_descriptor: 0.7651720984022543
+  burst_lambda_density: 1.1612005401930756
+  burst_lambda_descriptor: 1.0643744296208222
+  eta_temporal: 0.3936454621027547
   desc_min_points: 3
-  w_min: 0.06338449886952938
+  w_min: 0.08249221634797141
   w_floor: 0.001
-  k_mask_weight: 2.8043287862556054
-  k_temp_weight: 3.4705781765922317
-  k_risk_mask: 1.3656895686140582
-  weight_mask: 1.232675541355416
-  weight_temp: 1.3633521522891752
+  k_mask_weight: 2.961382916274247
+  k_temp_weight: 3.2995095959335985
+  k_risk_mask: 4.124685161023564
+  weight_mask: 1.1861244207745796
+  weight_temp: 1.4301333840331651
   keyframe_use_safe_ratio: 0
   keyframe_safe_ratio_min: 0.4
   logging: 0
@@ -118,20 +116,20 @@ patch_defense:
   log_motion_guard: 0
   log_temporal: 0
   log_loop_defense: 1
-  safe_weight_threshold: 0.41951821146049845
-  tau_safe: 0.3664390502732492
-  loop_cover_reject: 0.02
-  loop_cover_no_kl: 0.2
-  loop_cover_loose: 0.35
-  loop_kl_loose: 2.236737006546167
-  loop_kl_strict: 0.11486146190783145
+  safe_weight_threshold: 0.35382648543931583
+  tau_safe: 0.3793062121525012 #0.3600062121525012
+  loop_cover_reject: 0.05
+  loop_cover_no_kl: 0.15
+  loop_cover_loose: 0.10
+  loop_kl_loose: 1.38847956973777
+  loop_kl_strict: 0.970433
   histogram_bins: 6
   histogram_epsilon: 0.0001
   loop_disable_after_first: 1
-  loop_safe_ratio_boost: 0.5
+  loop_safe_ratio_boost: 0.55
   loop_delta_pos_boost: 1
   loop_delta_pos: 0.4
   loop_delta_neg: 0.2
   loop_state_on: 0.45
   loop_state_off: 0.1
-  loop_match_output_dir: ./output_match
+  loop_match_output_dir: "./output_match"

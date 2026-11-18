@@ -1,13 +1,13 @@
 # 单目 / 双目 / RGB-D 批量运行 + 自动 EVO 对齐 + CSV/Excel。
 # 所有相对路径均相对于本文件；input_mode 表示目录布局，相机模式由 executable 选择。
-# 本次计划：Origin/hallway/tum 和 Attack/hallway_new/{01,02,03}/tum 运行 mono/rgbd。
-# 各序列 GT 使用 tum/ 同级的 cam_gt.txt，相机使用各自 tum/orbslam2.yaml。
+# 本次计划：下列 5 个 TUM Freiburg 序列运行 mono/rgbd。
+# 各序列 GT 使用 groundtruth.txt，相机按 Freiburg 编号使用 TUM1/2/3.yaml。
 # ORBSLAM2 各模式、各防御状态重复 5 次；ORBSLAM3 和 DynaSLAM 均为 0 次。
-# 共 4 个数据集 × 2 种模式 × 5 次 × 2 种防御状态 = 80 个任务。
+# 共 5 个数据集 × 2 种模式 × 5 次 × 2 种防御状态 = 100 个任务。
 # 保留原有实验轮数和独立 batch_args.yaml 模板，不覆盖根 args.yaml。
 # 修改 datasets 及各算法 runs 即可；0 表示不运行该组合。
 # 持续失跟踪规则使用独立目录；旧日志缺少逐帧恢复记录，不能混用。
-output_dir: ../result/batch_orbslam2_hallway_origin_attack
+output_dir: ../result/batch_orbslam2_RGBD_clean
 args_yaml: batch_args.yaml  # 从项目 args_bask.yaml 创建的独立模板
 timeout_seconds: 1800
 evo_timeout_seconds: 120
@@ -106,54 +106,67 @@ datasets:
   #       mono: ../src/ORBSLAM2/Examples/Monocular/TUM1.yaml
   #   runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
 
-  - path: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum
-    scene: hallway_clean
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_desk
+    scene: freiburg1_desk_clean
     input_mode: rgbd
     modes: {mono: 1, stereo: 0, rgbd: 1}
     gt_format: tum
     trajectory_format: tum
-    gt: /home/korey/my_work/datasets/SLAM/Origin/hallway/cam_gt.txt
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg1_desk/groundtruth.txt
     camera:
       ORBSLAM2:
-        default: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum/orbslam2.yaml
-        mono: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum/orbslam2.yaml
+        default: ../src/ORBSLAM2/Examples/RGB-D/TUM1.yaml
+        mono: ../src/ORBSLAM2/Examples/Monocular/TUM1.yaml
     runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
 
-  - path: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/tum
-    scene: hallway_01_attack
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg2_large_with_loop
+    scene: freiburg2_large_with_loop_clean
     input_mode: rgbd
     modes: {mono: 1, stereo: 0, rgbd: 1}
     gt_format: tum
     trajectory_format: tum
-    gt: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/cam_gt.txt
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg2_large_with_loop/groundtruth.txt
     camera:
       ORBSLAM2:
-        default: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/tum/orbslam2.yaml
-        mono: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/01/tum/orbslam2.yaml
+        default: ../src/ORBSLAM2/Examples/RGB-D/TUM2.yaml
+        mono: ../src/ORBSLAM2/Examples/Monocular/TUM2.yaml
     runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
 
-  - path: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/tum
-    scene: hallway_02_attack
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg2_xyz
+    scene: freiburg2_xyz_clean
     input_mode: rgbd
     modes: {mono: 1, stereo: 0, rgbd: 1}
     gt_format: tum
     trajectory_format: tum
-    gt: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/cam_gt.txt
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg2_xyz/groundtruth.txt
     camera:
       ORBSLAM2:
-        default: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/tum/orbslam2.yaml
-        mono: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/02/tum/orbslam2.yaml
+        default: ../src/ORBSLAM2/Examples/RGB-D/TUM2.yaml
+        mono: ../src/ORBSLAM2/Examples/Monocular/TUM2.yaml
     runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
 
-  - path: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/tum
-    scene: hallway_03_attack
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_nostructure_texture_near_withloop
+    scene: freiburg3_nostructure_texture_near_withloop_clean
     input_mode: rgbd
     modes: {mono: 1, stereo: 0, rgbd: 1}
     gt_format: tum
     trajectory_format: tum
-    gt: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/cam_gt.txt
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_nostructure_texture_near_withloop/groundtruth.txt
     camera:
       ORBSLAM2:
-        default: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/tum/orbslam2.yaml
-        mono: /home/korey/my_work/datasets/SLAM/Attack/hallway_new/03/tum/orbslam2.yaml
+        default: ../src/ORBSLAM2/Examples/RGB-D/TUM3.yaml
+        mono: ../src/ORBSLAM2/Examples/Monocular/TUM3.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+
+  - path: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_structure_texture_near
+    scene: freiburg3_structure_texture_near_clean
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/rgbd_dataset_freiburg3_structure_texture_near/groundtruth.txt
+    camera:
+      ORBSLAM2:
+        default: ../src/ORBSLAM2/Examples/RGB-D/TUM3.yaml
+        mono: ../src/ORBSLAM2/Examples/Monocular/TUM3.yaml
     runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}

@@ -18,6 +18,7 @@
 
 
 #include "LoopClosing.h"
+#include "../../common/LoopCoverageGate.h"
 
 #include "Sim3Solver.h"
 #include "PatchDefense.h"
@@ -330,6 +331,8 @@ void LoopClosing::Run()
                         if(useLoopDefense)
                         {
                             const bool bStatsOk = EvaluateLoopSafety(safeRatio, klDiv, cover);
+                            const char* klCheck = cover <= cfg.loop_cover_reject ? "coverage_rejected" :
+                                (cover > cfg.loop_cover_no_kl ? "skipped" : "required");
                             const bool logLoop = cfg.logging || cfg.log_loop_defense;
                             if(!bStatsOk || safeRatio < cfg.tau_safe)
                             {
@@ -337,7 +340,8 @@ void LoopClosing::Run()
                                 {
                                     std::cout << "[LoopDefense] reject loop: safeRatio=" << safeRatio
                                               << " cover=" << cover
-                                              << " D_KL=" << klDiv << std::endl;
+                                              << " D_KL=" << klDiv
+                                              << " KL_check=" << klCheck << std::endl;
                                 }
                                 UpdateLoopSwitch(false, 0.f);
                                 bGoodLoop = false;
@@ -354,7 +358,8 @@ void LoopClosing::Run()
                                               << " cover=" << cover
                                               << " D_KL=" << klDiv
                                               << " switch=" << mLoopSwitchState
-                                              << " boost=" << static_cast<int>(boost) << std::endl;
+                                              << " boost=" << static_cast<int>(boost)
+                                              << " KL_check=" << klCheck << std::endl;
                                 }
                                 if(!mbLoopEnabled)
                                 {
@@ -2492,6 +2497,20 @@ bool LoopClosing::EvaluateLoopSafety(float &safeRatio, double &klDiv, float &cov
     const float coverCur = curSafeTotal>0 ? static_cast<float>(safeCount)/static_cast<float>(curSafeTotal) : 0.f;
     const float coverLoop = loopSafeTotal>0 ? static_cast<float>(safeCount)/static_cast<float>(loopSafeTotal) : 0.f;
     cover = std::min(coverCur, coverLoop);
+    const SVS::LoopCoverageGate coverageGate = SVS::MakeLoopCoverageGate(
+        cover, cfg.loop_cover_reject, cfg.loop_cover_no_kl,
+        cfg.loop_cover_loose, cfg.loop_kl_loose, cfg.loop_kl_strict);
+    if(coverageGate.reject)
+    {
+        klDiv = std::numeric_limits<double>::infinity();
+        return false;
+    }
+    if(!coverageGate.check_kl)
+    {
+        // No divergence was calculated; distinguish a skipped check from KL=0.
+        klDiv = std::numeric_limits<double>::quiet_NaN();
+        return true;
+    }
     if(safeCount==0 || loopHistSamples==0)
     {
         klDiv = std::numeric_limits<double>::infinity();
@@ -2521,18 +2540,7 @@ bool LoopClosing::EvaluateLoopSafety(float &safeRatio, double &klDiv, float &cov
     std::vector<double> qDist = smoothNormalize(histLoop);
     klDiv = 0.5*(symKL(pDist,qDist)+symKL(qDist,pDist));
 
-    if(cover <= cfg.loop_cover_reject)
-    {
-        klDiv = std::numeric_limits<double>::infinity();
-        return false;
-    }
-    if(cover <= cfg.loop_cover_no_kl)
-    {
-        return true;
-    }
-
-    const double klLimit = (cover <= cfg.loop_cover_loose) ? cfg.loop_kl_loose : cfg.loop_kl_strict;
-    return klDiv <= klLimit;
+    return coverageGate.Accepts(klDiv);
 }
 
 void LoopClosing::UpdateLoopSwitch(bool bSuccess, float safeRatio)

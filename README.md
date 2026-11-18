@@ -40,6 +40,16 @@ An adversarial texture repeated at different places can concentrate anomalous vi
 
 **Loop-Risk Gating** is a downstream defense after geometric loop verification and before loop correction. It checks the proportion of matches supported by reliable endpoint observations, their coverage, and the spatial distributions of trusted matches. Coverage-dependent divergence checks and a gate with hysteresis determine whether correction is accepted, rejected, or deferred. This adds a reliability check to geometrically plausible loops. See [LoopClosing.cc](src/ORBSLAM2/src/LoopClosing.cc).
 
+The KL review window is `loop_cover_reject < cover <= loop_cover_no_kl`.
+Coverage at or below the lower bound is rejected; coverage above the upper bound
+skips KL. Within the review window, `cover <= loop_cover_loose` uses
+`loop_kl_loose`, and larger coverage uses `loop_kl_strict`. Safe-match ratio and
+hysteresis checks still apply when KL is skipped. Equal lower and upper bounds
+make the KL review window empty. A skipped check is logged as
+`D_KL=nan` with `KL_check=skipped`; the divergence was not calculated.
+Earlier experiment results using the previous coverage policy do not validate
+this revised policy.
+
 ## 📊 Attack & Defense Demonstration
 
 <p align="center">
