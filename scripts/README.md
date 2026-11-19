@@ -426,7 +426,7 @@ bash scripts/run_batch_experiments.sh --help
 
 ### 7.2 模式开关、相机与完整配置
 
-所有 YAML 相对路径均以该配置文件所在目录解析。仓库当前计划仅运行 ORB-SLAM2：TUM 的 freiburg1_room、freiburg2_xyz、freiburg3_nostructure_texture_near_withloop 和 freiburg3_structure_texture_near 启用单目/RGB-D，各模式、各防御状态分别五次，共 80 个任务；其余算法为 0 次。下方通用配置示例展示如何通过数据集覆盖模式开关。ORB-SLAM2 使用无窗口入口，先在 `SLAM` 根目录编译它们；以下使用独立构建目录，避免复用搬迁前的 CMake 缓存：
+所有 YAML 相对路径均以该配置文件所在目录解析。当前计划运行 hallway、meeting、parking 的 3 个干净序列和 9 个攻击序列；ORB-SLAM2、ORB-SLAM3、DynaSLAM 均运行单目和 RGB-D，每种防御状态重复五次，共 720 个任务。三种算法均使用无窗口 TUM 入口。下方通用配置示例展示如何通过数据集覆盖模式开关。ORB-SLAM2 的相关目标可在 `SLAM` 根目录编译；以下使用独立构建目录，避免复用搬迁前的 CMake 缓存：
 
 ```bash
 cmake -S src/ORBSLAM2 -B src/ORBSLAM2/build_mono_headless_ubuntu2004 \
@@ -434,7 +434,7 @@ cmake -S src/ORBSLAM2 -B src/ORBSLAM2/build_mono_headless_ubuntu2004 \
   -DOpenCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4 \
   -DPangolin_DIR="$PWD/.deps/pangolin-ubuntu2004/lib/cmake/Pangolin"
 cmake --build src/ORBSLAM2/build_mono_headless_ubuntu2004 \
-  --target mono_tum_headless mono_kitti_headless --parallel 2
+  --target mono_tum_headless mono_kitti_headless rgbd_tum_headless --parallel 2
 ```
 
 这依赖已经准备好的 OpenCV、Pangolin、DBoW2 和 g2o。常规 `JOBS=4 bash src/ORBSLAM2/build.sh` 全量构建也包含这两个目标。`mono_tum_headless` / `mono_kitti_headless` 与原可视化入口共用源码，通过编译定义关闭 Viewer；它们不创建显示窗口，仍需要原有动态库。输入参数和 TUM 关键帧输出保持一致。
@@ -448,7 +448,8 @@ cmake --build src/ORBSLAM2/build_mono_headless_ubuntu2004 \
 | `algorithms.<算法>.executable.<模式>.enabled`                                     | 必填 `0/1`，也接受 YAML 布尔值；未声明的模式关闭，不接受字符串开关                                                   |
 | `algorithms.<算法>.executable.<模式>.path`                                        | 一个程序路径，或按布局配置的 `{rgbd: 路径, kitti: 路径}`；不从程序名推断模式                                         |
 | `algorithms.<算法>.vocabulary`                                                    | 对应算法的 ORB 词典                                                                                                    |
-| `algorithms.<算法>.extra_args`                                                    | 列表或按 `input_mode` 的列表字典；仅填写该程序支持的参数                                                             |
+| `algorithms.<算法>.timeout_seconds`                                               | 可选的单次 SLAM 超时，覆盖全局值；当前 DynaSLAM 为 `172800` 秒以覆盖首轮 CPU 掩码生成，其余算法为 `1800` 秒 |
+| `algorithms.<算法>.extra_args`                                                    | 列表或按 `input_mode` 的列表字典；支持 `{project}`、`{dataset}`、`{scene}`、`{dataset_id}` 路径模板，展开后作为单个参数传入 |
 | `executable.<模式>.extra_args`                                                    | 可选，完整覆盖算法级参数；`[]` 表示清空，也支持按布局的列表字典                                                      |
 | `algorithms.<算法>.env`                                                           | 可选的子进程环境变量；覆盖 `LD_LIBRARY_PATH` 时需包含全部所需库目录                                                  |
 | `datasets[].path` / `scene`                                                     | 单个序列根目录 / 唯一场景名；建议显式填写 `scene`，不得含路径分隔符；省略时沿用 `Attack` / `Origin` 路径推导规则 |
@@ -535,15 +536,19 @@ camera:
   ORBSLAM3: /path/to/orbslam3_camera.yaml
 ```
 
-程序不会按文件名自动替换标定。当前 TUM 计划为 freiburg1、freiburg2、freiburg3 分别选择 `TUM1.yaml`、`TUM2.yaml`、`TUM3.yaml`；单目和 RGB-D 分别使用 `Examples/Monocular` 与 `Examples/RGB-D` 下的对应标定。自录或修改过的数据仍应对照实际内参、分辨率、深度单位及双目基线核对，不能把路径存在当作标定正确。
+程序不会按文件名自动替换标定。当前计划中，同场景的干净/攻击数据使用同一标定：ORB-SLAM2 与 DynaSLAM 使用 `Origin/<场景>/tum/orbslam2.yaml`；ORB-SLAM3 使用从它生成的同值兼容版 `orbslam3.yaml`，补充 `Camera.type: PinHole` 并将深度相关参数写为其 legacy 读取器要求的浮点类型。自录或修改过的数据仍应对照实际内参、分辨率、深度单位及双目基线核对，不能把路径存在当作标定正确。
 
 旧 `executable: /path/to/program` 及 `executable: {rgbd: path, kitti: path}` 仍可用，分别按布局生成原有 RGB-D/双目任务。需要运行单目时使用上面的显式模式写法。
 
-批量入口直接启动 YAML 中的程序，没有单次调度器的 GUI 自动回退。ORB-SLAM2 的单目现在默认配置 `mono_tum_headless` / `mono_kitti_headless`；需要可视化时将 `mono.path` 换回同目录下的 `mono_tum` / `mono_kitti`。ORB-SLAM3 与 DynaSLAM 的原生单目仍开启 Viewer，需要有效显示环境；不要给这些入口添加不支持的 `--no-viewer`。ORB-SLAM2 的双目/RGB-D 和 DynaSLAM 对应模式可选现有 headless 程序。ORB-SLAM3 的 RGB-D 支持 `--no-viewer`，KITTI 双目固定使用 Viewer；该参数应只放在 `executable.rgbd.extra_args: [--no-viewer]`，单目及双目可显式设 `extra_args: []`。
+批量入口直接启动 YAML 中的程序，没有单次调度器的 GUI 自动回退。三个算法现在均提供 `Examples/Monocular/mono_tum_headless` 和 `Examples/RGB-D/rgbd_tum_headless`，与 GUI 入口共用源码、通过编译定义关闭 Viewer。需要可视化时换回不带 `_headless` 的程序。ORB-SLAM3 的普通 RGB-D 入口继续支持 `--no-viewer`；其 KITTI 双目仍固定使用 Viewer。DynaSLAM 的单目保留可选掩码目录位置参数，不接受 `--no-viewer`。
 
 #### DynaSLAM：完整功能与窗口选择
 
-先执行第 10 节的完整安装/构建脚本，再核对 [批量 YAML](batch_experiments.yaml) 中 DynaSLAM 的程序、相机和 `runs.DynaSLAM`。RGB-D/双目的语义分割需要位置参数 `[no_save]`，表示每帧执行 Mask R-CNN 而不缓存；需要缓存时用 `[masks]`，目录相对于每次运行的 `attempt_###`。RGB-D 同时保存修复图像可用 `[masks, inpaint]`。建议在模式节点配置这些参数，单目节点使用 `extra_args: []`，避免继承其他入口的位置参数。
+先执行第 10 节的完整安装/构建脚本，再核对 [批量 YAML](batch_experiments.yaml) 中 DynaSLAM 的程序、相机和 `runs.DynaSLAM`。单目和 RGB-D 均通过一个掩码目录位置参数启用语义分割；`no_save` 表示每帧推理且不缓存。相对目录 `[masks]` 位于各自 `attempt_###` 下，不能在不同实验间共享。
+
+当前配置使用 `extra_args: ["{project}/result/dynaslam_mask_cache/{scene}_{dataset_id}"]`。`dataset_id` 来自数据集绝对路径的摘要，同一数据集的单目/RGB-D、各轮次、SVS 开关和重试共用一个绝对目录；不同数据集分开保存，避免干净/攻击图像串用掩码。仅缓存原始网络语义掩码，各次运行仍独立执行后续几何处理。缺少某张掩码时才加载网络并生成，完整命中时不初始化 Python、模型或预热推理。网络权重或图像内容更换后，应使用新的缓存目录。
+
+RGB-D 同时保存修复图像可在模式节点提供 `["绝对掩码目录", inpaint]`；单目只传掩码目录。首次生成完整序列缓存需要额外时间，`timeout_seconds` 是每次运行的总上限，应涵盖首轮推理耗时。
 
 ```yaml
 # algorithms.DynaSLAM 内的片段；保留该算法的 vocabulary 配置。

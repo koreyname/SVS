@@ -52,7 +52,7 @@ cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/${BUILD_DIR_NAME}" -DCMAKE_BUILD_TYPE=Rel
 if (($#)); then
   TARGETS=("$@")
 else
-  TARGETS=(rgbd_tum stereo_kitti test_kitti_settings)
+  TARGETS=(mono_tum_headless rgbd_tum_headless rgbd_tum stereo_kitti test_kitti_settings)
 fi
 cmake --build "${ROOT_DIR}/${BUILD_DIR_NAME}" --target "${TARGETS[@]}" --parallel "${BUILD_JOBS}"
 if [[ -x "${ROOT_DIR}/${BUILD_DIR_NAME}/test_kitti_settings" ]]; then

@@ -22,6 +22,12 @@ SVS::LoopCoverageGate Window(float cover, float reject = 0.02f,
 {
     return SVS::MakeLoopCoverageGate(cover, reject, noKL, loose, 1.3, 0.3);
 }
+
+SVS::LoopCoverageGate SafetyWindow(float ratio, float cover, float boost = 0.55f)
+{
+    return SVS::MakeLoopSafetyGate(ratio, 0.3793062121525012f, boost,
+        cover, 0.05f, 0.15f, 0.10f, 1.38847956973777, 0.970433);
+}
 }
 
 int main()
@@ -51,6 +57,43 @@ int main()
     Expect(Window(0.019f, 0.02f, 0.01f).Accepts(0.0), false, "coverage rejection takes precedence");
     Expect(Window(0.20f, 0.02f, 0.20f, 0.35f).Accepts(1.3), true, "default loose split can exceed review bound");
     Expect(Window(0.20f, 0.02f, 0.20f, 0.35f).Accepts(1.300001), false, "default review window checks loose KL");
+
+    Expect(SafetyWindow(0.562232f, 0.112737f).Accepts(5.67195), true,
+           "reported high ratio bypasses strict KL rejection");
+    Expect(SafetyWindow(0.55f, 0.01f).Accepts(inf), true,
+           "boost equality bypasses low coverage rejection");
+    Expect(SafetyWindow(0.55f, 0.112737f).Accepts(nan), true,
+           "boost does not require a historical histogram");
+    Expect(SafetyWindow(0.55f, 0.112737f).check_kl, false,
+           "boost skips divergence calculation");
+    Expect(SafetyWindow(0.549999f, 0.112737f).Accepts(5.67195), false,
+           "just below boost still requires strict KL");
+    Expect(SafetyWindow(0.3793062121525012f, 0.150001f).Accepts(nan), true,
+           "tau equality proceeds to normal coverage checks");
+    Expect(SafetyWindow(0.3793f, 0.150001f).Accepts(nan), false,
+           "below tau rejects before high coverage can skip KL");
+    Expect(SafetyWindow(0.0f, 1.0f).Accepts(0.0), false,
+           "no safe matches cannot pass the ratio gate");
+    Expect(SafetyWindow(0.9f, 0.01f, 0.3793062121525012f).Accepts(0.0), false,
+           "boost threshold equal to tau remains disabled");
+    Expect(SafetyWindow(0.9f, 0.01f, 0.3798f).Accepts(0.0), false,
+           "boost threshold within tau epsilon remains disabled");
+    Expect(SafetyWindow(0.9f, 0.01f, -1.0f).Accepts(0.0), false,
+           "negative clamped boost threshold remains disabled");
+    Expect(SafetyWindow(1.0f, 0.01f, 1.5f).Accepts(nan), true,
+           "boost threshold above one is clamped to one");
+    Expect(SafetyWindow(0.999f, 0.01f, 1.5f).Accepts(0.0), false,
+           "ratio below clamped threshold still checks coverage");
+    Expect(SafetyWindow(0.5f, 0.05f).Accepts(0.0), false,
+           "intermediate ratio retains low coverage rejection");
+    Expect(SafetyWindow(0.5f, 0.10f).Accepts(1.3), true,
+           "intermediate ratio retains loose KL acceptance");
+    Expect(SafetyWindow(0.5f, 0.10f).Accepts(1.4), false,
+           "intermediate ratio retains loose KL rejection");
+    Expect(SafetyWindow(0.5f, 0.15f).Accepts(1.0), false,
+           "intermediate ratio checks strict KL at upper boundary");
+    Expect(SafetyWindow(0.5f, 0.150001f).Accepts(nan), true,
+           "intermediate ratio skips KL above coverage window");
 
     std::cout << checks << " checks, " << failures << " failures" << std::endl;
     return failures ? 1 : 0;

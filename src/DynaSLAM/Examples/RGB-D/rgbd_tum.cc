@@ -91,9 +91,8 @@ try
     DynaSLAM::SegmentDynObject *MaskNet = nullptr;
     if (argc==6 || argc==7)
     {
-        cout << "Loading Mask R-CNN. This could take a while..." << endl;
         MaskNet = new DynaSLAM::SegmentDynObject();
-        cout << "Mask R-CNN loaded!" << endl;
+        cout << "Mask source ready; Mask R-CNN loads on the first cache miss." << endl;
     }
 #endif
 

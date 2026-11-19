@@ -50,20 +50,30 @@ int main(int argc, char **argv)
     LoadImages(strFile, vstrImageFilenames, vTimestamps);
 
     int nImages = vstrImageFilenames.size();
+    if(vstrImageFilenames.empty())
+    {
+        cerr << endl << "No images found in provided path." << endl;
+        return 1;
+    }
 
     // Initialize Mask R-CNN
 #ifdef DYNA_SLAM_WITH_MASKRCNN
-    DynaSLAM::SegmentDynObject* MaskNet;
+    DynaSLAM::SegmentDynObject* MaskNet = nullptr;
     if (argc==5)
     {
-        cout << "Loading Mask R-CNN. This could take a while..." << endl;
+        cout << "Preparing semantic mask source..." << endl;
         MaskNet = new DynaSLAM::SegmentDynObject();
-        cout << "Mask R-CNN loaded!" << endl;
+        cout << "Mask source ready; network loads on first cache miss." << endl;
     }
 #endif
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
-    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::MONOCULAR,true);
+#ifdef DYNA_SLAM_HEADLESS
+    const bool useViewer = false;
+#else
+    const bool useViewer = true;
+#endif
+    ORB_SLAM2::System SLAM(argv[1],argv[2],ORB_SLAM2::System::MONOCULAR,useViewer);
 
     // Vector for tracking time statistics
     vector<float> vTimesTrack;
@@ -102,12 +112,13 @@ int main(int argc, char **argv)
 #endif
 
         // Segment out the images
-        cv::Mat mask = cv::Mat::ones(480,640,CV_8U);
+        cv::Mat mask = cv::Mat::ones(im.size(),CV_8U);
 #ifdef DYNA_SLAM_WITH_MASKRCNN
         if(argc == 5)
         {
             cv::Mat maskRCNN;
-            maskRCNN = MaskNet->GetSegmentation(im,string(argv[4]),vstrImageFilenames[ni].replace(0,4,"")); //0 background y 1 foreground
+            const string imageName = vstrImageFilenames[ni].substr(vstrImageFilenames[ni].find_last_of('/') + 1);
+            maskRCNN = MaskNet->GetSegmentation(im,string(argv[4]),imageName); //0 background y 1 foreground
             cv::Mat maskRCNNdil = maskRCNN.clone();
             cv::dilate(maskRCNN,maskRCNNdil, kernel);
             mask = mask - maskRCNNdil;
@@ -155,6 +166,10 @@ int main(int argc, char **argv)
     // Save camera trajectory
     SLAM.SaveKeyFrameTrajectoryTUM("KeyFrameTrajectory.txt");
 
+#ifdef DYNA_SLAM_WITH_MASKRCNN
+    delete MaskNet;
+#endif
+
     return 0;
 }
 
@@ -163,26 +178,19 @@ void LoadImages(const string &strFile, vector<string> &vstrImageFilenames, vecto
     ifstream f;
     f.open(strFile.c_str());
 
-    // skip first three lines
-    string s0;
-    getline(f,s0);
-    getline(f,s0);
-    getline(f,s0);
-
-    while(!f.eof())
+    string s;
+    while(getline(f,s))
     {
-        string s;
-        getline(f,s);
-        if(!s.empty())
+        if(!s.empty() && s[0] != '#')
         {
-            stringstream ss;
-            ss << s;
+            stringstream ss(s);
             double t;
             string sRGB;
-            ss >> t;
-            vTimestamps.push_back(t);
-            ss >> sRGB;
-            vstrImageFilenames.push_back(sRGB);
+            if(ss >> t >> sRGB)
+            {
+                vTimestamps.push_back(t);
+                vstrImageFilenames.push_back(sRGB);
+            }
         }
     }
 }

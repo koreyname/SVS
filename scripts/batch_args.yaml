@@ -1,7 +1,8 @@
 %YAML:1.0
 
-# KL 审查窗口：(loop_cover_reject, loop_cover_no_kl]；高于上界跳过 KL。
-# safeRatio 和滞回许可仍需通过；此前旧逻辑的实测结果不代表本逻辑。
+# 先检查 safeRatio：低于 tau_safe 拒绝；达到已启用的 boost 阈值直接放行，跳过覆盖率和 KL。
+# 其余回环按覆盖率检查：KL 审查窗口为 (loop_cover_reject, loop_cover_no_kl]，高于上界跳过 KL。
+# 滞回许可仍需通过；此前旧逻辑的实测结果不代表本逻辑。
 
 # 最优参数配置
 # 生成时间: 2025-12-28T16:44:26.539212

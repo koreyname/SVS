@@ -33,7 +33,11 @@ void LoadImages(const string &strAssociationFilename, vector<string> &vstrImageF
 
 int main(int argc, char **argv)
 {
+#ifdef ORB_SLAM3_HEADLESS
+    bool useViewer = false;
+#else
     bool useViewer = true;
+#endif
     if(argc == 6)
     {
         const string opt = string(argv[5]);

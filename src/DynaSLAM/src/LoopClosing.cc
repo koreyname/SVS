@@ -458,10 +458,13 @@ bool LoopClosing::ComputeSim3()
     if(cfg.use_patch_defense && cfg.enable_loop_defense)
     {
         const bool bStatsOk = EvaluateLoopSafety(safeRatio, klDiv, cover);
-        const char* klCheck = cover <= cfg.loop_cover_reject ? "coverage_rejected" :
-            (cover > cfg.loop_cover_no_kl ? "skipped" : "required");
+        const bool boost = SVS::ShouldBoostLoop(safeRatio, cfg.tau_safe, cfg.loop_safe_ratio_boost);
+        const char* klCheck = safeRatio < cfg.tau_safe ? "safe_ratio_rejected" :
+            (boost ? "skipped_boost" :
+            (cover <= cfg.loop_cover_reject ? "coverage_rejected" :
+            (cover > cfg.loop_cover_no_kl ? "skipped" : "required")));
         const bool logLoop = cfg.logging || cfg.log_loop_defense;
-        if(!bStatsOk || safeRatio < cfg.tau_safe)
+        if(!bStatsOk)
         {
             if(logLoop)
             {
@@ -473,9 +476,6 @@ bool LoopClosing::ComputeSim3()
             return rejectLoop(true);
         }
 
-        const float boostThr = std::min(1.f, std::max(0.f, cfg.loop_safe_ratio_boost));
-        const bool boostEnabled = boostThr > cfg.tau_safe + 1e-3f;
-        const bool boost = boostEnabled && safeRatio >= boostThr;
         UpdateLoopSwitch(true, safeRatio);
         if(logLoop)
         {
@@ -891,7 +891,8 @@ bool LoopClosing::EvaluateLoopSafety(float &safeRatio, double &klDiv, float &cov
     const float coverCur = curSafeTotal>0 ? static_cast<float>(safeCount)/static_cast<float>(curSafeTotal) : 0.f;
     const float coverLoop = loopSafeTotal>0 ? static_cast<float>(safeCount)/static_cast<float>(loopSafeTotal) : 0.f;
     cover = std::min(coverCur, coverLoop);
-    const SVS::LoopCoverageGate coverageGate = SVS::MakeLoopCoverageGate(
+    const SVS::LoopCoverageGate coverageGate = SVS::MakeLoopSafetyGate(
+        safeRatio, cfg.tau_safe, cfg.loop_safe_ratio_boost,
         cover, cfg.loop_cover_reject, cfg.loop_cover_no_kl,
         cfg.loop_cover_loose, cfg.loop_kl_loose, cfg.loop_kl_strict);
     if(coverageGate.reject)
@@ -950,9 +951,7 @@ void LoopClosing::UpdateLoopSwitch(bool bSuccess, float safeRatio)
     if(bSuccess)
     {
         float delta = cfg.loop_delta_pos;
-        const float boostThr = std::min(1.f, std::max(0.f, cfg.loop_safe_ratio_boost));
-        const bool boostEnabled = boostThr > cfg.tau_safe + 1e-3f;
-        const bool boost = boostEnabled && safeRatio >= boostThr;
+        const bool boost = SVS::ShouldBoostLoop(safeRatio, cfg.tau_safe, cfg.loop_safe_ratio_boost);
         if(boost)
             delta = std::max(delta, cfg.loop_delta_pos_boost);
 

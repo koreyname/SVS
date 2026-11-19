@@ -40,6 +40,7 @@ private:
         std::string get_dyn_seg; 	/*!< Detailed description after the member */
 
 	void ImportSettings();
+	void Initialize();
 public:
 
 	SegmentDynObject();

@@ -233,6 +233,10 @@ def load_plan(config):
             if not re.fullmatch(r'[\w.-]+', algo):
                 raise ValueError('算法名不能含路径分隔符')
             ac = cfg['algorithms'][algo]
+            slam_timeout = ac.get('timeout_seconds', cfg.get('timeout_seconds', 1800))
+            if (isinstance(slam_timeout, bool) or not isinstance(slam_timeout, (int, float))
+                    or not np.isfinite(slam_timeout) or slam_timeout <= 0):
+                raise ValueError(f'{algo}.timeout_seconds 必须为有限正数')
             specs = mode_specs(ac, ds)
             if explicit_modes(ac['executable']):
                 for name, node in ac['executable'].items():
@@ -288,10 +292,25 @@ def load_plan(config):
                     checked_libraries.add(check_key)
                 for defense in defense_modes:
                     for run in range(1, count+1):
+                        # Cache arguments identify the dataset, not a mode, attempt,
+                        # round or defense state, so neural masks can be reused.
+                        replacements = {
+                            '{project}': str(PROJECT), '{dataset}': str(dataset),
+                            '{scene}': scene,
+                            '{dataset_id}': hashlib.sha256(str(dataset).encode()).hexdigest()[:12],
+                        }
+                        extra_args = []
+                        for value in spec['extra_args']:
+                            value = str(value)
+                            for token, replacement in replacements.items():
+                                value = value.replace(token, replacement)
+                            extra_args.append(value)
                         tasks.append(dict(scene=scene, algorithm=algo, round=run, defense=defense,
                             dataset=dataset, gt=gt, gt_format=gt_format, camera=camera,
                             executable=executable, vocabulary=vocab, input_mode=layout,
-                            **{key: value for key, value in spec.items() if key != 'path'},
+                            timeout_seconds=slam_timeout,
+                            extra_args=extra_args,
+                            **{key: value for key, value in spec.items() if key not in ('path', 'extra_args')},
                             env=env, configured_env={str(k): str(v) for k, v in ac.get('env', {}).items()}))
     if not tasks:
         raise ValueError('没有配置运行任务（请检查 runs 和各相机模式开关）')
@@ -321,7 +340,8 @@ def evaluate_task(cfg, task, folder, state, expected, assoc, env):
         cmd.extend(map(str, task['extra_args']))
         run_env = dict(env, ORB_SLAM_TRACKING_STDOUT='0') if task['algorithm'] == 'ORBSLAM2' else env
         try:
-            code = run_process(cmd, runfolder, run_env, cfg.get('timeout_seconds', 1800), log)
+            code = run_process(cmd, runfolder, run_env,
+                               task.get('timeout_seconds', cfg.get('timeout_seconds', 1800)), log)
         except subprocess.TimeoutExpired as timeout:
             try:
                 reason, pose_times = tracking_result(log, task, expected, state, cfg,

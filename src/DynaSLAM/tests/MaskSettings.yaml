@@ -1,5 +1,0 @@
-%YAML:1.0
-py_path: "./tests/"
-module_name: "fake_masks"
-class_name: "Mask"
-get_dyn_seg: "GetDynSeg"

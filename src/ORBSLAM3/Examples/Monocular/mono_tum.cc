@@ -48,9 +48,19 @@ int main(int argc, char **argv)
     LoadImages(strFile, vstrImageFilenames, vTimestamps);
 
     int nImages = vstrImageFilenames.size();
+    if(vstrImageFilenames.empty())
+    {
+        cerr << endl << "No images found in provided path." << endl;
+        return 1;
+    }
 
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
-    ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::MONOCULAR,true);
+#ifdef ORB_SLAM3_HEADLESS
+    const bool useViewer = false;
+#else
+    const bool useViewer = true;
+#endif
+    ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::MONOCULAR,useViewer);
     float imageScale = SLAM.GetImageScale();
 
     // Vector for tracking time statistics
@@ -165,26 +175,19 @@ void LoadImages(const string &strFile, vector<string> &vstrImageFilenames, vecto
     ifstream f;
     f.open(strFile.c_str());
 
-    // skip first three lines
-    string s0;
-    getline(f,s0);
-    getline(f,s0);
-    getline(f,s0);
-
-    while(!f.eof())
+    string s;
+    while(getline(f,s))
     {
-        string s;
-        getline(f,s);
-        if(!s.empty())
+        if(!s.empty() && s[0] != '#')
         {
-            stringstream ss;
-            ss << s;
+            stringstream ss(s);
             double t;
             string sRGB;
-            ss >> t;
-            vTimestamps.push_back(t);
-            ss >> sRGB;
-            vstrImageFilenames.push_back(sRGB);
+            if(ss >> t >> sRGB)
+            {
+                vTimestamps.push_back(t);
+                vstrImageFilenames.push_back(sRGB);
+            }
         }
     }
 }

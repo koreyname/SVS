@@ -99,15 +99,15 @@ struct PatchDefenseConfig
     float w_floor = 0.001f;
     float safe_weight_threshold = 0.5f;
     float tau_safe = 0.3f;
-    float loop_cover_reject = 0.05f;      // 覆盖率 <= 此值直接拒绝
+    float loop_cover_reject = 0.05f;      // 未触发 boost 时，覆盖率 <= 此值直接拒绝
     float loop_cover_no_kl = 0.20f;       // 覆盖率 > 此值跳过 KL；(reject, no_kl] 审查 KL
     float loop_cover_loose = 0.35f;       // 仅在 KL 审查区间内：<= 此值宽松，否则严格
     float loop_kl_loose = 1.0f;           // 宽松 KL 阈值
     float loop_kl_strict = 0.4f;          // 严格 KL 阈值
     int histogram_bins = 8;
     float histogram_epsilon = 1.0e-4f;
-    // 回环开关积分器：当 safeRatio 极高时允许一次性“快速放行”
-    float loop_safe_ratio_boost = 0.9f;    // safeRatio >= 该值时使用 boost 增量；<=tau_safe 视为关闭
+    // 先检查 safeRatio；触发 boost 时跳过覆盖率和 KL，并一次开启回环修正开关
+    float loop_safe_ratio_boost = 0.9f;    // 阈值限于 [0,1]；<= tau_safe + 1e-3 时关闭
     float loop_delta_pos_boost = 1.0f;     // boost 增量（建议 >= loop_state_on 以实现“一次验证即放行”）
     float loop_delta_pos = 0.6f;
     float loop_delta_neg = 0.3f;

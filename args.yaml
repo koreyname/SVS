@@ -1,7 +1,8 @@
 %YAML:1.0
 
-# KL 审查窗口：(loop_cover_reject, loop_cover_no_kl]；高于上界跳过 KL。
-# safeRatio 和滞回许可仍需通过；此前旧逻辑的实测结果不代表本逻辑。
+# 先检查 safeRatio：低于 tau_safe 拒绝；达到已启用的 boost 阈值直接放行，跳过覆盖率和 KL。
+# 其余回环按覆盖率检查：KL 审查窗口为 (loop_cover_reject, loop_cover_no_kl]，高于上界跳过 KL。
+# 滞回许可仍需通过；此前旧逻辑的实测结果不代表本逻辑。
 
 # 最优参数配置
 # 生成时间: 2025-12-28T16:44:26.539212
@@ -46,8 +47,8 @@ patch_defense:
   risk_mask_scope: 1
   enable_local_statistics: 1
   enable_density_stat: 1
-  enable_descriptor_stat: 1
-  enable_orientation_stat: 1
+  enable_descriptor_stat: 0
+  enable_orientation_stat: 0
   enable_pyramid_risk: 1
   enable_temporal_consistency: 0
   temporal_scope: 1

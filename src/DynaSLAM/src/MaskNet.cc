@@ -42,7 +42,10 @@ void makeDirectories(const std::string& path) {
 }
 }
 
-SegmentDynObject::SegmentDynObject() {
+SegmentDynObject::SegmentDynObject() = default;
+
+void SegmentDynObject::Initialize() {
+    if (net) return;
     ImportSettings();
     if (!Py_IsInitialized()) {
         // Embed exactly the interpreter selected at build time.
@@ -56,29 +59,31 @@ SegmentDynObject::SegmentDynObject() {
         requirePython(path.get(), "Cannot encode Mask R-CNN module path");
         if (PyList_Insert(PySys_GetObject("path"), 0, path.get()) != 0)
             throw std::runtime_error("Cannot add Mask R-CNN module path");
-        cvt = new NDArrayConverter();
-        py_module = PyImport_ImportModule(module_name.c_str());
-        requirePython(py_module, "Cannot import Mask R-CNN; run scripts/setup_dynaslam_full.sh");
-        py_class = PyObject_GetAttrString(py_module, class_name.c_str());
-        requirePython(py_class, "Mask R-CNN class missing");
-        net = PyObject_CallObject(py_class, nullptr);
-        requirePython(net, "Cannot initialize Mask R-CNN; check dependencies and weights");
-        cv::Mat image = cv::Mat::zeros(480, 640, CV_8UC3);
-        GetSegmentation(image);  // Validate actual inference before starting SLAM.
-        std::cout << "Mask R-CNN initialized and inference verified." << std::endl;
+        std::unique_ptr<NDArrayConverter> converter(new NDArrayConverter());
+        PyOwned module(PyImport_ImportModule(module_name.c_str()));
+        requirePython(module.get(), "Cannot import Mask R-CNN; run scripts/setup_dynaslam_full.sh");
+        PyOwned klass(PyObject_GetAttrString(module.get(), class_name.c_str()));
+        requirePython(klass.get(), "Mask R-CNN class missing");
+        PyOwned detector(PyObject_CallObject(klass.get(), nullptr));
+        requirePython(detector.get(), "Cannot initialize Mask R-CNN; check dependencies and weights");
+        // Publish only a complete initialization, so a failure can be retried.
+        cvt = converter.release();
+        py_module = module.release();
+        py_class = klass.release();
+        net = detector.release();
+        std::cout << "Mask R-CNN initialized." << std::endl;
     } catch (...) {
-        Py_XDECREF(net);
-        Py_XDECREF(py_class);
-        Py_XDECREF(py_module);
-        delete cvt;
+        PyErr_Clear();
         throw;
     }
 }
 
 SegmentDynObject::~SegmentDynObject() {
-    Py_XDECREF(net);
-    Py_XDECREF(py_class);
-    Py_XDECREF(py_module);
+    if (Py_IsInitialized()) {
+        Py_XDECREF(net);
+        Py_XDECREF(py_class);
+        Py_XDECREF(py_module);
+    }
     delete cvt;
 }
 
@@ -90,6 +95,7 @@ cv::Mat SegmentDynObject::GetSegmentation(cv::Mat& image, std::string dir, std::
         if (cached.good()) seg = cv::imread(dir + "/" + name, cv::IMREAD_UNCHANGED);
     }
     if (seg.empty()) {
+        Initialize();
         PyOwned pyImage(cvt->toNDArray(image));
         PyOwned result(PyObject_CallMethod(net, const_cast<char*>(get_dyn_seg.c_str()),
                                             "(O)", pyImage.get()));
@@ -121,6 +127,10 @@ void SegmentDynObject::ImportSettings() {
         std::string(DYNA_SLAM_SOURCE_DIR) + "/Examples/RGB-D/MaskSettings.yaml";
     cv::FileStorage fs(settings, cv::FileStorage::READ);
     if (!fs.isOpened()) throw std::runtime_error("Cannot open Mask R-CNN settings: " + settings);
+    py_path.clear();
+    module_name.clear();
+    class_name.clear();
+    get_dyn_seg.clear();
     fs["py_path"] >> py_path;
     fs["module_name"] >> module_name;
     fs["class_name"] >> class_name;
