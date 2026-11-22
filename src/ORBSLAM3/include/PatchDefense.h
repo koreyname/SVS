@@ -62,13 +62,13 @@ struct PatchDefenseConfig
     float candidate_weight_density = 1.0f;
     float candidate_weight_descriptor = 1.0f;
     float candidate_weight_orientation = 1.0f;
-    bool enable_temporal_consistency = true;
+    bool enable_temporal_consistency = false;
     // Temporal consistency scope:
     // 0 = global (apply to all keypoints)
     // 1 = candidate (apply only to candidates)
     int temporal_scope = 0;
-    bool enable_weighted_frontend = true;
-    bool enable_weighted_ba = true;
+    bool enable_weighted_frontend = false;
+    bool enable_weighted_ba = false;
     bool enable_loop_defense = true;
     // 防御开启时可切换为 ORBSLAM2 风格 LOST 策略（不触发 Atlas 多图重建）
     bool defense_orbslam2_lost_policy = true;

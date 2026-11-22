@@ -408,6 +408,9 @@ cp scripts/batch_experiments.yaml scripts/my_batch.yaml
 bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml --check
 bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml
 
+# 最多同时运行 3 个实验；省略时使用 YAML 的 max_parallel。
+bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml --jobs 3
+
 # 只根据已有状态重建报表，不运行 SLAM/EVO。
 bash scripts/run_batch_experiments.sh --config scripts/my_batch.yaml --report-only
 bash scripts/run_batch_experiments.sh --help
@@ -418,6 +421,7 @@ bash scripts/run_batch_experiments.sh --help
 | 参数                | 默认值                             | 作用                                                                                                       |
 | ------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `--config PATH`   | `scripts/batch_experiments.yaml` | 选择实验计划；该 CLI 路径相对于终端工作目录                                                                |
+| `--jobs N`        | YAML `max_parallel`，未配置为 `1` | 同时运行的实验任务上限；正整数，`--jobs 1` 切回串行；当前计划默认 `3` |
 | `--check`         | 关闭                               | 展开启用模式，检查所用程序、动态库、相机、GT 基本格式及 EVO；不启动 SLAM/EVO，也不能证明物理标定或跟踪质量 |
 | `--report-only`   | 关闭                               | 从 `output_dir/runs/` 的已有任务状态重建 CSV/XLSX；不访问算法程序、数据集或 GT，不进行 GT 转换           |
 | `--help` / `-h` | —                                 | 查看参数；仍需基本 Python 模块可导入                                                                       |
@@ -442,6 +446,8 @@ cmake --build src/ORBSLAM2/build_mono_headless_ubuntu2004 \
 | 配置项                                                                              | 含义                                                                                                                   |
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `output_dir` / `args_yaml`                                                      | 输出及续跑目录 / 独立防御模板；更换实验条件或模板时使用新输出目录                                                      |
+| `max_parallel`                                                                  | 实验任务并行上限，未配置时为 `1`；当前计划为 `3`，可由 `--jobs N` 覆盖 |
+| `segfault_retries`                                                              | SLAM 段错误后自动重跑的额外次数，默认 `2`；非负整数，`0` 关闭自动重试 |
 | `timeout_seconds` / `evo_timeout_seconds`                                       | 每次 SLAM / EVO 超时秒数，默认 `1800` / `120`                                                                      |
 | `max_timestamp_difference`                                                        | EVO 的 TUM 时间匹配容差，默认 `0.02` 秒；单目/RGB-D 插值后时间戳相同，此值不扩大 GT 覆盖范围；KITTI 格式不传此参数 |
 | `defense_modes`                                                                   | `[0, 1]` 为防御 OFF/ON；也可只用 `[0]` 或 `[1]`                                                                  |
@@ -651,6 +657,8 @@ EVO 对齐由**传感器模式**固定选择，与输入布局或文件格式无
 
 ORB-SLAM2 只有在**末尾连续处于原生 `LOST` 状态达到 3 秒，且直到全部输入帧处理结束仍未恢复**时，才将整轮记为“定位丢失”。门槛由批量 YAML 的 `tracking_lost_timeout_seconds: 3.0` 配置，使用数据集时间戳计算，不使用程序运行耗时。单帧/短时 LOST、中途即使较长时间失跟踪但后来恢复，均只记录事件，不自动否决整轮评价。`NOT_INITIALIZED` 不等于 `LOST`；`Track lost soon after initialisation, reseting...` 单独记录为重置诊断，也不直接认定整轮失败。初始化一直未成功时，缺失的轨迹仍归为“运行异常”。
 
+DynaSLAM 单目 TUM 关键帧任务增加独立的“初始化失败”终态：程序正常退出（退出码 0），日志声明的输入帧数与计划一致，按顺序出现最终 tracking time 统计、对应轨迹文件的保存提示和 `trajectory saved!`，全程没有 `New Map created` 或 `System Reseting`，且实际生成的关键帧轨迹文件为 0 字节时，记为“初始化失败”，原因注明全序列未建立初始地图，跳过 EVO。该结果不参与 RMSE 统计，再次运行会跳过。已创建地图后的空轨迹、文件缺失、完成记录不足、帧数不一致、崩溃或超时仍按异常处理；不凭空轨迹推测内部 `LOST` 状态。其他算法/传感器模式不采用这个日志推断。旧的“运行异常”记录不会由仅导表操作改写，再次执行实验时仍按原续跑规则重试。
+
 内部逐帧状态由所有模式共用的 `ORB_SLAM2` 共享库写入当前运行目录的 `tracking_states.log`，包括 `[Tracking] state_reporting=2`、每个 `System::TrackMonocular/TrackRGBD/TrackStereo` 调用对应的时间戳/状态以及有序地图重置信息。终端保留原生启动信息，不打印逐帧状态。这与内部状态一致，并覆盖 LOST、恢复为 OK、初始化和重置之后的帧。须重编译该库，例如 `cmake --build src/ORBSLAM2/build_mono_headless_ubuntu2004 --target ORB_SLAM2 --parallel 2`。批处理校验状态时间戳与输入逐帧对应；旧日志只有进入 LOST 的事件，不能据此推测何时恢复。当前 YAML 使用独立的 `_persistent_tracking` 输出目录，判定版本和持续门槛均纳入任务指纹，避免与旧结果混用。
 
 批处理优先读取每次 `attempt_###/tracking_states.log`，实际日志路径保存在 `tracking_log` 字段；普通输出仍位于同目录的 `slam.log`。如果独立日志存在但损坏，会明确报错，不会静默使用另一份记录覆盖异常。没有独立日志的历史版本继续读取原 `slam.log`。原生跟踪状态始终只写入独立日志：直接执行 `rgbd_tum` 等程序、单次 launcher、批处理、stdout 重定向和管道输出均不再镜像逐帧记录。旧 `ORB_SLAM_TRACKING_STDOUT` 环境参数也不能重新打开状态打印。原生启动信息和原有错误消息继续显示；3 秒持续失跟踪和恢复判定不变。
@@ -768,13 +776,21 @@ Excel 的组汇总评价、主差值与主变化率按此分类着色；逐轮�
 
 例如五轮 OFF RMSE 为 `10、2、1000、4、6 m`，ON 为 `20、5、3000、7、9 m`，则 OFF Median 为 `6 m`、ON Median 为 `9 m`，最终变化为 `+3 m`，变化率为 `+50%`，超过 `6.66 m` 上限，判红。辅助算术均值仍为 `204.4 m`、`608.2 m`，不参与判色。原始逐轮数据完整保留在 `result.json`、`<scene>.csv` 和 `<scene>_details.csv`。
 
-定位丢失、异常、未完成、NaN/Inf、负数或无效指标不参与统计，不按零处理。同一传感器模式内，OFF 与 ON 各自使用该防御状态的所有有效运行，不因另一状态失败而丢弃有效值。某防御状态没有有效值时，该状态统计及最终比较留空；只有一个样本时均值、中位数、最小值、最大值相同。
+定位丢失、初始化失败、异常、未完成、NaN/Inf、负数或无效指标不参与统计，不按零处理。同一传感器模式内，OFF 与 ON 各自使用该防御状态的所有有效运行，不因另一状态失败而丢弃有效值。某防御状态没有有效值时，该状态统计及最终比较留空；只有一个样本时均值、中位数、最小值、最大值相同。
 
 每个传感器模式的任一防御状态不足 N 次或超过 N 次时，仍使用全部有效数据计算参考中位数及辅助统计，`warning` 及终端明确报告实际次数，并标为 `INSUFFICIENT_DATA`，不伪装为完整实验。报表更新不会补跑或修改实验计划。仅启用 `[0]` / `[1]` 时保留已有防御状态的统计，缺少另一状态时最终比较留空并报告次数。
 
 第一次运行将防御模板冻结为输出目录中的 `args_template.yaml`。每个任务只在自己的参数副本中写入 `use_patch_defense: 0/1`，通过 `ORB_SLAM_ARGS` 传给程序，不改写根 `args.yaml` 或原 `batch_args.yaml`。已有输出的冻结模板不会自动跟随源参数更新；要使用新的参数，必须使用新的 `output_dir`。
 
-相同命令会跳过已成功或已判定定位丢失的任务，重试异常/中断任务；若 SLAM 已完成而仅评分失败，会尝试复用已保存的完整轨迹。任务指纹包含传感器模式、实际对齐、程序与附加参数、显式 `env` 配置、相机、源索引、GT 路径/内容摘要、轨迹格式/文件/类型和冻结防御模板。改变实验条件不能复用原任务成功状态，应选择新的 `output_dir`；同一场景/算法的各模式有独立目录与续跑状态。新指纹与旧版本不同，旧结果仍可用 `--report-only` 导表。Ctrl+C 保存进度并停止子进程；同一输出目录加锁，防止重复调度。最终退出 0 表示没有“运行异常/评估异常”，并不表示每个任务都定位成功，因为“定位丢失”属于已记录的终态。
+相同命令会跳过已成功、已判定定位丢失或初始化失败的任务，重试异常/中断任务；若 SLAM 已完成而仅评分失败，会尝试复用已保存的完整轨迹。任务指纹包含传感器模式、实际对齐、程序与附加参数、显式 `env` 配置、相机、源索引、GT 路径/内容摘要、轨迹格式/文件/类型和冻结防御模板。改变实验条件不能复用原任务成功状态，应选择新的 `output_dir`；同一场景/算法的各模式有独立目录与续跑状态。并行数不进入任务指纹，从串行切换到并行可继续已有实验。Ctrl+C 保存进度并停止当前全部子进程及其进程组；同一输出目录仍只允许一个调度器。最终退出 0 表示没有“运行异常/评估异常”，并不表示每个任务都定位成功，因为“定位丢失”和“初始化失败”属于已记录的终态。
+
+并行由一个脚本内部调度：当前 `max_parallel: 3` 表示最多同时执行三个实验任务，每个任务包含 SLAM 和随后的 EVO 评价，完成后自动补上下一个。各任务的参数、轨迹和日志目录独立；汇总表由主调度器串行更新。同一绝对掩码缓存的 DynaSLAM 任务会错开执行，避免同时写缓存或重复计算缺失掩码；调度器会从后续队列选择其他可运行任务填补空位。每个 SLAM 进程内部仍可能有多个线程。
+
+SLAM 以 `SIGSEGV`（退出码 `-11`，或包装程序返回 `139`）结束时，当前任务当场自动重跑，默认额外重试两次。每次使用新的 `attempt_###` 目录，保留崩溃日志，并在 `result.json` 的 `segfault_history` 中记录失败尝试；重试成功仍只算该轮的一次有效实验。次数由 `segfault_retries` 控制，不进入实验指纹；每次启动重新计算重试预算，用完后仍失败则记为“运行异常”并继续其他任务。普通异常、定位丢失、EVO 失败和手动中断不触发段错误自动重试；Ctrl+C 仍会停止队列与当前子进程。
+
+`--report-only` 也遵守同一输出目录锁；批次运行时会拒绝另一个进程改写报表，避免并发覆盖 CSV/XLSX 临时文件。
+
+不要对同一输出目录另开三个 Shell 批量脚本。直接运行一次 `bash scripts/run_batch_experiments.sh --jobs 3`；需要串行时使用 `--jobs 1`。已有批次运行时，可先 Ctrl+C，待停止并保存进度后用新并行数续跑。
 
 ## 8. lib/ 内 Python 实现的直接用法
 
@@ -822,7 +838,7 @@ sudo apt-get install libssl-dev zlib1g-dev libbz2-dev liblzma-dev libffi-dev lib
 bash scripts/setup_dynaslam_full.sh
 ```
 
-脚本会在 `.deps/dynaslam-python37` 编译 Python 3.7.17，并安装 [版本约束](dynaslam_requirements.txt) 中的 TensorFlow 1.15.5、Keras 2.2.4 等依赖；下载并校验 Matterport 的原始 [COCO 权重](https://github.com/matterport/Mask_RCNN/releases/tag/v2.0)，放到 `src/DynaSLAM/src/python/mask_rcnn_coco.h5`；解压 ORB 词典；构建 Pangolin（本地前缀不存在时）、DBoW2、g2o 与 DynaSLAM 全部 GUI/headless 目标，最后运行 CTest。不会修改系统 Python 或项目的 `args.yaml`、`batch_args.yaml`。依赖、模型及构建产物不纳入 Git。
+脚本会在 `.deps/dynaslam-python37` 编译 Python 3.7.17，并安装 [版本约束](dynaslam_requirements.txt) 中的 TensorFlow 1.15.5、Keras 2.2.4 等依赖；下载并校验 Matterport 的原始 [COCO 权重](https://github.com/matterport/Mask_RCNN/releases/tag/v2.0)，放到 `src/DynaSLAM/src/python/mask_rcnn_coco.h5`；解压 ORB 词典；构建 Pangolin（本地前缀不存在时）、DBoW2、g2o 与 DynaSLAM 全部 GUI/headless 目标，最后调用 CTest，测试目标是否生成由 `DYNA_SLAM_BUILD_TESTS` 控制，见第 10.1 节。不会修改系统 Python 或项目的 `args.yaml`、`batch_args.yaml`。依赖、模型及构建产物不纳入 Git。
 
 ```bash
 # 只核对已有 Python 运行库、模型校验和、词典；不安装，不做神经网络推理。
@@ -834,6 +850,81 @@ JOBS=4 bash scripts/setup_dynaslam_full.sh
 环境参数：`JOBS` 默认 4；`DYNA_PYTHON_PREFIX` 覆盖独立 Python 前缀；`Pangolin_DIR` 覆盖已有的 Pangolin CMake 配置目录；`OpenCV_DIR` 默认 `/usr/lib/x86_64-linux-gnu/cmake/opencv4`。这些是安装/编译参数；环境及构建缓存包含本地绝对路径，移动项目后需重新生成独立 Python 环境及 CMake 构建目录。
 
 网络保留仓库原有 Matterport Mask R-CNN 结构与 DynaSLAM 动态类别选择，使用 CPU TensorFlow 环境。GPU/CUDA 推理未验证。RGB-D 几何与修复仍沿用原实现的 **640×480 彩色 RGB-D** 假设；KITTI 双目走语义分割路径，不使用该 RGB-D 几何模块。
+
+### 10.1 Mask R-CNN 检测、回归测试与模型校验开关
+
+“关闭 Mask 检查”需先区分动态物体检测、回归测试和权重文件校验。[setup_dynaslam_full.sh](setup_dynaslam_full.sh) 末尾的 DynaSLAM CMake 命令通过以下两个参数分别控制检测支持与测试，均开启时的写法为：
+
+```bash
+-DDYNA_SLAM_WITH_MASKRCNN=ON -DDYNA_SLAM_BUILD_TESTS=ON \
+```
+
+| 目的 | 设置位置与方法 | 实际作用 |
+| --- | --- | --- |
+| 关闭 Mask R-CNN 动态物体检测支持 | 将上述 `DYNA_SLAM_WITH_MASKRCNN=ON` 改为 `OFF`，保存后重新执行编译脚本 | 不编译 Mask R-CNN 支持；仍会执行脚本前半段的 Python 环境安装、模型下载和校验 |
+| 不构建 MaskNet / NumPy 回归测试 | 将上述 `DYNA_SLAM_BUILD_TESTS` 设为 `OFF`；需要构建测试时设为 `ON` 并重新编译 | 控制 `masknet_bridge`、`numpy_conversion` 测试目标；不关闭运行时的 Mask R-CNN 检测 |
+| 跳过复制到源码目录后的模型 SHA-256 校验 | 对应 Python 运行库检查之后、ORB 词典检查之前的 `echo "… mask_rcnn_coco.h5" \| sha256sum --check` | 脚本没有跳过校验的参数；手动注释该行只跳过此处，`download()` 中仍会检查已有下载和新下载文件的校验和 |
+| 关闭运行时掩码缓存读写 | 在 `run_dynaslam_full.sh` 的运行命令中追加 `--masks no_save` | 每帧仍执行 Mask R-CNN 推理，不读写掩码缓存；不是关闭检测 |
+
+两个 CMake 开关目前直接写在脚本中，没有对应的命令行选项或环境变量覆盖入口。若只是“不构建 Mask 相关测试”，保持 `DYNA_SLAM_WITH_MASKRCNN=ON`，将 `DYNA_SLAM_BUILD_TESTS` 设为 `OFF` 即可。
+
+脚本末尾仍会执行 `(cd "${DYNA}/build_full_ubuntu2004" && ctest --output-on-failure)`。`DYNA_SLAM_BUILD_TESTS=OFF` 控制测试目标生成，已有构建目录还可能保留旧的 CTest 测试记录；如需完全跳过测试执行，还需注释该 CTest 命令行。
+
+关闭 `DYNA_SLAM_WITH_MASKRCNN` 后，现有 `run_dynaslam_full.sh` 仍始终传入掩码参数，原生程序会提示未编译 Mask R-CNN 支持并退出。运行无 Mask R-CNN 的版本需直接调用原生 RGB-D / KITTI 程序，并省略可选的 `path_to_masks` 参数；RGB-D 同时省略其后的 `path_to_output` 参数。RGB-D 几何处理、预跟踪和背景修复由另外的设置控制。
+
+`setup_dynaslam_full.sh --check-only` 表示只执行已有 Python 运行库、模型 SHA-256 和词典检查，然后退出；它不关闭这些检查，也不修改运行时检测设置。
+
+### 10.2 修改开关后重新编译
+
+**先修改并保存脚本。** 打开 `scripts/setup_dynaslam_full.sh`，找到末尾的 `-DDYNA_SLAM_WITH_MASKRCNN=... -DDYNA_SLAM_BUILD_TESTS=...` 一行，按需要选择以下一种写法，保留行末的反斜杠：
+
+```bash
+# 保留 Mask R-CNN 动态检测，只关闭回归测试目标的构建。
+-DDYNA_SLAM_WITH_MASKRCNN=ON -DDYNA_SLAM_BUILD_TESTS=OFF \
+```
+
+```bash
+# 关闭 Mask R-CNN 支持，同时关闭相关测试目标的构建。
+-DDYNA_SLAM_WITH_MASKRCNN=OFF -DDYNA_SLAM_BUILD_TESTS=OFF \
+```
+
+如果还需跳过 CTest 执行，按第 10.1 节注释脚本末尾的 CTest 命令。保存脚本后，选择下面一种方式重新编译。
+
+**方式一：重新运行完整编译脚本。** 从项目根目录执行，脚本会重新配置 CMake，再增量编译：
+
+```bash
+cd /home/korey/my_work/SLAM
+JOBS=4 bash scripts/setup_dynaslam_full.sh
+```
+
+这种方式也会重新执行 Python 包安装、权重下载检查及运行环境校验。仅修改权重校验语句或是否执行 CTest 时，保存后重新运行脚本即可；这些 Shell 语句本身不需要重新编译 C++。
+
+**方式二：已有完整构建时，只重新配置并编译 DynaSLAM。** 要求 `src/DynaSLAM/build_full_ubuntu2004/CMakeCache.txt` 已存在，且 Python、Pangolin、OpenCV、DBoW2、g2o 等依赖已就绪。下面以“保留检测、关闭测试”为例，复用缓存中的依赖路径，不执行安装和下载：
+
+```bash
+cd /home/korey/my_work/SLAM
+cmake -S src/DynaSLAM -B src/DynaSLAM/build_full_ubuntu2004 \
+  -DDYNA_SLAM_WITH_MASKRCNN=ON \
+  -DDYNA_SLAM_BUILD_TESTS=OFF
+cmake --build src/DynaSLAM/build_full_ubuntu2004 --parallel 4
+```
+
+要关闭检测支持，将上面命令中的 `-DDYNA_SLAM_WITH_MASKRCNN=ON` 也改为 `OFF`。要恢复检测及测试，将两个开关都设为 `ON`，重新执行配置和编译，之后可运行：
+
+```bash
+(cd src/DynaSLAM/build_full_ubuntu2004 && ctest --output-on-failure)
+```
+
+修改脚本不会自动更新已有 CMake 缓存；只运行 `cmake --build` 也不会读取脚本中的新开关。使用方式二时，命令中的开关应与脚本保持一致，否则下次运行完整脚本会覆盖本次选择。通常切换开关无需删除构建目录；关闭测试后仍需留意第 10.1 节所述的旧 CTest 记录。
+
+重新配置后，可核对实际生效的开关：
+
+```bash
+rg '^DYNA_SLAM_(WITH_MASKRCNN|BUILD_TESTS):' \
+  src/DynaSLAM/build_full_ubuntu2004/CMakeCache.txt
+```
+
+编译会更新源码目录下的 `lib/libDynaSLAM.so` 及 `Examples/` 中的对应程序。保留 Mask R-CNN 支持时，可继续使用第 11 节的启动脚本；关闭支持时，按第 10.1 节直接调用不带掩码参数的原生程序。调整 `--masks no_save` 或 `args.yaml` 中的 `use_patch_defense` 后，重新启动运行入口即可，无需重新编译。
 
 ## 11. run_dynaslam_full.sh：完整 DynaSLAM 运行
 

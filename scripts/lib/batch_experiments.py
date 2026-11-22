@@ -12,11 +12,13 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 
 import numpy as np
 import yaml
 
 from batch_tracking import analyze_tracking
+from batch_parallel import BatchInterrupted, ProcessController, run_tasks
 from batch_modes import SUPPORTED, camera_value, explicit_modes, mode_specs, scene_name
 from batch_inputs import (GT_INTERPOLATION_PROTOCOL, evaluation_gt, evaluation_protocol,
                           interpolated_evaluation, keyframe_evaluation, mono_timestamps, trajectory_columns,
@@ -24,9 +26,18 @@ from batch_inputs import (GT_INTERPOLATION_PROTOCOL, evaluation_gt, evaluation_p
 from batch_reports import *  # Preserve the public report helpers used by callers.
 
 PROJECT = Path(__file__).resolve().parents[2]
-TERMINAL = {'成功', '定位丢失'}
+TERMINAL = {'成功', '定位丢失', '初始化失败'}
 BATCH_LOCK_FD = None
+BATCH_CONTROL = None
 LOSS = re.compile(r'定位丢失|位姿丢失|track(?:ing)?\s+(?:is\s+)?lost|fail(?:ed)?\s+to\s+(?:track|relocali[sz]e)|pose\s+(?:is\s+)?(?:lost|empty)|\bstate\s*[:=]\s*(?:recently_)?lost\b', re.I)
+
+
+class SlamProcessError(RuntimeError):
+    def __init__(self, returncode, log):
+        self.returncode = returncode
+        self.is_segfault = returncode in (-signal.SIGSEGV, 128 + signal.SIGSEGV)
+        signal_note = '（SIGSEGV 段错误）' if self.is_segfault else ''
+        super().__init__(f'SLAM 异常退出，退出码 {returncode}{signal_note}；见 {log}')
 
 
 def atomic_json(path, data):
@@ -40,34 +51,31 @@ def digest(path):
 
 
 def stop_handler(*_):
+    if BATCH_CONTROL is not None:
+        # Let the coordinator observe cancellation at a safe boundary. Raising
+        # here can interrupt ThreadPoolExecutor while it registers a new worker.
+        BATCH_CONTROL.request_stop()
+        return
     raise KeyboardInterrupt
 
 
 def run_process(cmd, folder, env, timeout, log):
-    with log.open('a') as handle:
-        handle.write(f'\n=== {time.strftime("%F %T")} command: {cmd!r} ===\n')
-        handle.flush()
-        child = subprocess.Popen(cmd, cwd=folder, env=env, stdout=handle,
-                                 stderr=subprocess.STDOUT, start_new_session=True,
-                                 pass_fds=(() if BATCH_LOCK_FD is None else (BATCH_LOCK_FD,)))
-        try:
-            code = child.wait(timeout=timeout)
-            handle.write(f'\n=== exit_code: {code} ===\n')
-            return code
-        finally:
-            # Also clean up descendants after crashes, timeouts or Ctrl+C.
-            try:
-                os.killpg(child.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+    controller = BATCH_CONTROL if BATCH_CONTROL is not None else ProcessController()
+    return controller.run_process(cmd, folder, env, timeout, log, lock_fd=BATCH_LOCK_FD)
+
+
+def acquire_output_lock(output):
+    output.mkdir(parents=True, exist_ok=True)
+    lock = (output/'batch.lock').open('a')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise SystemExit('已有批量实验或其子程序运行，拒绝重复启动或并发改写报表')
+    except BaseException:
+        lock.close()
+        raise
+    return lock
 
 
 def associations(dataset, destination):
@@ -152,10 +160,35 @@ def tracking_result(log, task, expected, state, cfg, *, require_complete=True):
     return reason, expected
 
 
+def initialization_failure(task, trajectory, log, expected):
+    """Recognize native DynaSLAM mono non-initialization after a normal exit."""
+    if (task['algorithm'] != 'DynaSLAM' or task['sensor_mode'] != 'mono' or
+            task['trajectory_kind'] != 'keyframe' or task['trajectory_format'] != 'tum'):
+        return ''
+    # A missing export or an empty export after map creation is still an error.
+    if not trajectory.is_file() or trajectory.stat().st_size != 0:
+        return ''
+    text = log.read_text(errors='replace')
+    counts = re.findall(r'^Images in the sequence:\s*(\d+)\s*$', text, re.M)
+    if counts != [str(len(expected))] or 'New Map created' in text or 'System Reseting' in text:
+        return ''
+    # The native entry emits these only after its complete input loop and shutdown.
+    # Require the actual export name and ordered completion markers, not just exit 0.
+    position = 0
+    for marker in ('median tracking time:', 'mean tracking time:',
+                   f'Saving keyframe trajectory to {trajectory.name} ...', 'trajectory saved!'):
+        found = text.find(marker, position)
+        if found < 0:
+            return ''
+        position = found + len(marker)
+    return (f'DynaSLAM 单目初始化失败：完整处理 {len(expected)} 帧后未建立初始地图，'
+            '关键帧轨迹为空，无法进行 EVO 评估')
+
+
 def trajectory_loss(path, expected, log, trajectory_format='tum', trajectory_kind='frame'):
     """Validate trajectory output; an invalid file does not establish LOST."""
     if not path.is_file() or path.stat().st_size == 0:
-        return '没有输出逐帧相机轨迹', 0
+        return ('没有输出关键帧相机轨迹' if trajectory_kind == 'keyframe' else '没有输出逐帧相机轨迹'), 0
     try:
         poses = np.loadtxt(path, ndmin=2)
         n = len(poses)
@@ -207,6 +240,12 @@ def load_plan(config):
         value = cfg.get(key, default)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value) or value <= 0:
             raise ValueError(f'{key} 必须为有限正数')
+    concurrency = cfg.get('max_parallel', 1)
+    if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1:
+        raise ValueError('max_parallel 必须为正整数')
+    retries = cfg.get('segfault_retries', 2)
+    if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
+        raise ValueError('segfault_retries 必须为非负整数')
     defense_modes = cfg.get('defense_modes', [0, 1])
     if not isinstance(defense_modes, list) or not defense_modes or any(
             not isinstance(value, int) or value not in (0, 1) for value in defense_modes):
@@ -327,7 +366,9 @@ def evaluate_task(cfg, task, folder, state, expected, assoc, env):
     log = folder / 'slam.log'
     if state.get('phase') != 'slam_done':
         attempt = state.get('attempt', 0) + 1
-        state.update(attempt=attempt, status='运行中', phase='slam_running', rmse_m='', reason='')
+        state.update(attempt=attempt, status='运行中', phase='slam_running', rmse_m='', reason='',
+                     frames=0, pose_count=0)
+        state.pop('slam_exit_code', None)
         atomic_json(folder/'result.json', state)
         runfolder = folder / f'attempt_{attempt:03d}'; runfolder.mkdir()
         log = runfolder / 'slam.log'; trajectory = runfolder / task['trajectory_file']
@@ -352,13 +393,22 @@ def evaluate_task(cfg, task, folder, state, expected, assoc, env):
                 raise
             state.update(status='定位丢失', phase='done', reason=reason, rmse_m='定位丢失')
             return
+        state['slam_exit_code'] = code
+        # A crash can precede creation of the tracking log. Detect SIGSEGV
+        # before log validation so it remains eligible for an automatic retry.
+        if code in (-signal.SIGSEGV, 128 + signal.SIGSEGV):
+            raise SlamProcessError(code, log)
         reason, pose_times = tracking_result(log, task, expected, state, cfg,
                                              require_complete=code == 0)
         if reason:
             state.update(status='定位丢失', phase='done', reason=reason, rmse_m='定位丢失')
             return
         if code != 0:
-            raise RuntimeError(f'SLAM 异常退出，退出码 {code}；见 {log}')
+            raise SlamProcessError(code, log)
+        reason = initialization_failure(task, trajectory, log, expected)
+        if reason:
+            state.update(status='初始化失败', phase='done', reason=reason, rmse_m='初始化失败')
+            return
         reason, frames = trajectory_loss(trajectory, pose_times, log, trajectory_format, task['trajectory_kind'])
         state.update(frames=frames, pose_count=frames)
         if reason:
@@ -416,113 +466,177 @@ def evaluate_task(cfg, task, folder, state, expected, assoc, env):
                  gt=str(task['gt']), gt_digest=digest(task['gt']))
 
 
+def task_resource_key(task):
+    # Same-cache DynaSLAM runs cannot write masks or infer missing frames together.
+    arguments = task.get('extra_args', [])
+    if task['algorithm'] == 'DynaSLAM' and arguments and Path(arguments[0]).is_absolute():
+        return ('dynaslam_masks', str(Path(arguments[0]).resolve()))
+    return None
+
+
+def execute_task(cfg, task, output, template, log, controller):
+    controller.raise_if_stopped()
+    error = 0
+    folder=output/'runs'/task['scene']/task['algorithm']/task['sensor_mode']/f'{task["round"]:03d}'/f'defense_{task["defense"]}'
+    folder.mkdir(parents=True,exist_ok=True)
+    state={k:task[k] for k in ('scene','algorithm','round','defense','sensor_mode',
+                             'evo_alignment','trajectory_kind','gt_format')}
+    state.update(status='准备中',rmse_m='',frames=0,reason='',log='',trajectory='',
+                 gt=str(task['gt']), input_mode=task['input_mode'],
+                 camera=str(task['camera']), executable=str(task['executable']), pose_count=0,
+                 trajectory_format=task['trajectory_format'], trajectory_file=task['trajectory_file'])
+    path=folder/'result.json'
+    try:
+        expected, assoc = prepare_inputs(task, folder)
+        fingerprint=hashlib.sha256(json.dumps(dict(command=[str(task[k]) for k in ('executable','vocabulary','camera','dataset')],
+            extra=task['extra_args'], camera=digest(task['camera']), args=digest(template), assoc=digest(assoc),
+            executable_stat=[task['executable'].stat().st_size,task['executable'].stat().st_mtime_ns],
+            alignment=task['evo_alignment'], sensor_mode=task['sensor_mode'],
+            trajectory_kind=task['trajectory_kind'], gt_format=task['gt_format'],
+            max_diff=cfg.get('max_timestamp_difference',.02),
+            gt_path=str(task['gt']), gt_digest=digest(task['gt']),
+            input_mode=task['input_mode'], trajectory_format=task['trajectory_format'],
+            trajectory_file=task['trajectory_file'],
+            loss_detection='orbslam2_persistent_v2' if task['algorithm']=='ORBSLAM2' else 'legacy',
+            tracking_lost_timeout_seconds=cfg.get('tracking_lost_timeout_seconds', 3.0)
+                if task['algorithm']=='ORBSLAM2' else None,
+            env=dict(library_path=task['env'].get('LD_LIBRARY_PATH'), overrides=task['configured_env'])),
+            sort_keys=True).encode()).hexdigest()
+        if path.exists():
+            previous=json.loads(path.read_text())
+            if previous.get('fingerprint') is not None and previous['fingerprint']!=fingerprint:
+                raise SystemExit(f'任务配置发生变化，避免混用结果，请换 output_dir: {folder}')
+            state=previous
+            if state['status'] == '成功' and state.get('gt_digest'):
+                gt = task['gt']
+                if not gt.is_file() or digest(gt) != state['gt_digest']:
+                    raise SystemExit(f'真值文件发生变化，请换 output_dir 重新评估: {gt}')
+            if (state['status'] == '成功' and
+                    evaluation_protocol(task) == GT_INTERPOLATION_PROTOCOL and
+                    state.get('evaluation_protocol') != GT_INTERPOLATION_PROTOCOL):
+                backup = folder / 'evaluation_before_interpolation'
+                backup.mkdir(exist_ok=True)
+                for source in [path, folder/'evo_result.zip', *folder.glob('evo_*.log')]:
+                    destination = backup / source.name
+                    if source.is_file() and not destination.exists():
+                        shutil.copy2(source, destination)
+                state.update(status='准备中', phase='slam_done', rmse_m='', reason='')
+                log('复用已有轨迹，按插值 GT 重新评估；旧评价已备份: '+str(backup))
+            if state['status'] in TERMINAL:
+                log(f'跳过已完成 {task["scene"]}/{task["algorithm"]}/{task["sensor_mode"]}/{task["round"]}/defense_{task["defense"]}')
+                return None
+        state.update(fingerprint=fingerprint, expected_frames=len(expected))
+        argsfile=folder/'args.yaml'
+        content=template.read_text()
+        if not re.search(r'^use_patch_defense:\s*\d+',content,re.M):raise ValueError('参数模板缺少 use_patch_defense')
+        content=re.sub(r'^(use_patch_defense:\s*)\d+',lambda m:m[1]+str(task['defense']),content,flags=re.M)
+        argsfile.write_text(content)
+        env=dict(task['env'],ORB_SLAM_ARGS=str(argsfile))
+        log(f'开始 {task["scene"]}/{task["algorithm"]}/{task["sensor_mode"]}/{task["round"]}/defense_{task["defense"]} '
+            f'对齐={task["evo_alignment"]} 轨迹={task["trajectory_kind"]} '
+            f'程序={task["executable"]} 相机={task["camera"]}')
+        retries = cfg.get('segfault_retries', 2)
+        for retry in range(retries + 1):
+            controller.raise_if_stopped()
+            try:
+                evaluate_task(cfg,task,folder,state,expected,assoc,env)
+                break
+            except SlamProcessError as exc:
+                if not exc.is_segfault:
+                    raise
+                state.setdefault('segfault_history', []).append(dict(
+                    attempt=state['attempt'], exit_code=exc.returncode, log=state['log']))
+                state.update(status='运行异常', reason=str(exc), rmse_m='')
+                atomic_json(path, state)
+                if retry == retries:
+                    raise RuntimeError(f'{exc}；已用完 {retries} 次段错误自动重试') from exc
+                log(f'{task["scene"]}/{task["algorithm"]}/{task["sensor_mode"]}/{task["round"]}/'
+                    f'defense_{task["defense"]} 段错误，自动重试 {retry+1}/{retries}；'
+                    f'保留 {state["log"]}')
+    except (BatchInterrupted, KeyboardInterrupt):
+        state.update(status='中断',reason='手动中断；再次启动会续跑')
+        atomic_json(path,state)
+        raise BatchInterrupted('任务已中断') from None
+    except Exception as exc:
+        error=1
+        state.update(status='评估异常' if state.get('phase')=='slam_done' else '运行异常',reason=str(exc),rmse_m='')
+    atomic_json(path,state)
+    log(f'{task["scene"]}/{task["algorithm"]}/{task["sensor_mode"]}/{task["round"]}/defense_{task["defense"]} '
+        f'{state["status"]}: {state["reason"] or state["rmse_m"]}')
+    return error
+
+
 def main():
-    global BATCH_LOCK_FD
+    global BATCH_LOCK_FD, BATCH_CONTROL
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=PROJECT/'scripts'/'batch_experiments.yaml')
     parser.add_argument('--check', action='store_true', help='检查配置及程序依赖，不启动实验')
     parser.add_argument('--report-only', action='store_true', help='仅从已保存状态重新生成表格')
+    parser.add_argument('--jobs', type=int, help='最多同时执行的实验数；覆盖 YAML max_parallel')
     args = parser.parse_args()
+    if args.jobs is not None and args.jobs < 1:
+        parser.error('--jobs 必须为正整数')
     config = args.config.resolve()
     if args.report_only:
         cfg = yaml.safe_load(config.read_text());out = Path(cfg['output_dir'])
         if not out.is_absolute():out=(config.parent/out).resolve()
         counts=configured_report_counts(cfg, config)
-        rows=export_tables(out, counts);print_rmse_summary(rows, expected_runs=counts);print(out/'tables');return
+        with acquire_output_lock(out):
+            rows=export_tables(out, counts)
+            print_rmse_summary(rows, expected_runs=counts)
+            print(out/'tables')
+        return
     cfg, tasks = load_plan(config)
     counts=configured_report_counts(cfg, config)
+    concurrency = args.jobs if args.jobs is not None else cfg.get('max_parallel', 1)
     if not (Path(sys.executable).parent/'evo_ape').is_file():raise FileNotFoundError('当前虚拟环境未安装 evo')
-    print(f'配置检查通过：{len(tasks)} 个任务；输出 {cfg["output_dir"]}', flush=True)
+    print(f'配置检查通过：{len(tasks)} 个任务；并行上限 {concurrency}；输出 {cfg["output_dir"]}', flush=True)
     if args.check:return
-    output = cfg['output_dir'];output.mkdir(parents=True,exist_ok=True)
-    lock=(output/'batch.lock').open('w')
-    try:fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except BlockingIOError:raise SystemExit('已有批量实验或其子程序运行，拒绝重复启动')
-    BATCH_LOCK_FD = lock.fileno()
-    # Freeze parameter template once. Resumes must never pick up optimizer changes.
-    template=output/'args_template.yaml'
-    if not template.exists():template.write_bytes(cfg['args_yaml'].read_bytes())
-    signal.signal(signal.SIGTERM,stop_handler);signal.signal(signal.SIGINT,stop_handler)
-    summary=output/'batch.log'
-    def log(message):
-        text=f'{time.strftime("%F %T")} {message}'
-        print(text,flush=True)
-        with summary.open('a') as handle:handle.write(text+'\n')
-    errors=0
-    for task in tasks:
-        folder=output/'runs'/task['scene']/task['algorithm']/task['sensor_mode']/f'{task["round"]:03d}'/f'defense_{task["defense"]}'
-        folder.mkdir(parents=True,exist_ok=True)
-        state={k:task[k] for k in ('scene','algorithm','round','defense','sensor_mode',
-                                 'evo_alignment','trajectory_kind','gt_format')}
-        state.update(status='准备中',rmse_m='',frames=0,reason='',log='',trajectory='',
-                     gt=str(task['gt']), input_mode=task['input_mode'],
-                     camera=str(task['camera']), executable=str(task['executable']), pose_count=0,
-                     trajectory_format=task['trajectory_format'], trajectory_file=task['trajectory_file'])
-        path=folder/'result.json'
+    output = cfg['output_dir']
+    lock = acquire_output_lock(output)
+    controller = ProcessController()
+    BATCH_LOCK_FD, BATCH_CONTROL = lock.fileno(), controller
+    previous_term = signal.signal(signal.SIGTERM, stop_handler)
+    previous_int = signal.signal(signal.SIGINT, stop_handler)
+    try:
+        template=output/'args_template.yaml'
+        if not template.exists():template.write_bytes(cfg['args_yaml'].read_bytes())
+        summary=output/'batch.log'
+        log_lock = threading.Lock()
+        def log(message):
+            text=f'{time.strftime("%F %T")} {message}'
+            with log_lock:
+                print(text,flush=True)
+                with summary.open('a') as handle:handle.write(text+'\n')
+        def completed(task, result):
+            if result is not None:
+                export_tables(output, counts)
+        log(f'启动实验队列：最多并行 {concurrency} 个任务')
         try:
-            expected, assoc = prepare_inputs(task, folder)
-            fingerprint=hashlib.sha256(json.dumps(dict(command=[str(task[k]) for k in ('executable','vocabulary','camera','dataset')],
-                extra=task['extra_args'], camera=digest(task['camera']), args=digest(template), assoc=digest(assoc),
-                executable_stat=[task['executable'].stat().st_size,task['executable'].stat().st_mtime_ns],
-                alignment=task['evo_alignment'], sensor_mode=task['sensor_mode'],
-                trajectory_kind=task['trajectory_kind'], gt_format=task['gt_format'],
-                max_diff=cfg.get('max_timestamp_difference',.02),
-                gt_path=str(task['gt']), gt_digest=digest(task['gt']),
-                input_mode=task['input_mode'], trajectory_format=task['trajectory_format'],
-                trajectory_file=task['trajectory_file'],
-                loss_detection='orbslam2_persistent_v2' if task['algorithm']=='ORBSLAM2' else 'legacy',
-                tracking_lost_timeout_seconds=cfg.get('tracking_lost_timeout_seconds', 3.0)
-                    if task['algorithm']=='ORBSLAM2' else None,
-                env=dict(library_path=task['env'].get('LD_LIBRARY_PATH'), overrides=task['configured_env'])),
-                sort_keys=True).encode()).hexdigest()
-            if path.exists():
-                previous=json.loads(path.read_text())
-                if previous.get('fingerprint') is not None and previous['fingerprint']!=fingerprint:
-                    raise SystemExit(f'任务配置发生变化，避免混用结果，请换 output_dir: {folder}')
-                state=previous
-                if state['status'] == '成功' and state.get('gt_digest'):
-                    gt = task['gt']
-                    if not gt.is_file() or digest(gt) != state['gt_digest']:
-                        raise SystemExit(f'真值文件发生变化，请换 output_dir 重新评估: {gt}')
-                if (state['status'] == '成功' and
-                        evaluation_protocol(task) == GT_INTERPOLATION_PROTOCOL and
-                        state.get('evaluation_protocol') != GT_INTERPOLATION_PROTOCOL):
-                    backup = folder / 'evaluation_before_interpolation'
-                    backup.mkdir(exist_ok=True)
-                    for source in [path, folder/'evo_result.zip', *folder.glob('evo_*.log')]:
-                        destination = backup / source.name
-                        if source.is_file() and not destination.exists():
-                            shutil.copy2(source, destination)
-                    state.update(status='准备中', phase='slam_done', rmse_m='', reason='')
-                    log('复用已有轨迹，按插值 GT 重新评估；旧评价已备份: '+str(backup))
-                if state['status'] in TERMINAL:
-                    log(f'跳过已完成 {task["scene"]}/{task["algorithm"]}/{task["sensor_mode"]}/{task["round"]}/defense_{task["defense"]}')
-                    continue
-            state.update(fingerprint=fingerprint, expected_frames=len(expected))
-            argsfile=folder/'args.yaml'
-            content=template.read_text()
-            if not re.search(r'^use_patch_defense:\s*\d+',content,re.M):raise ValueError('参数模板缺少 use_patch_defense')
-            content=re.sub(r'^(use_patch_defense:\s*)\d+',lambda m:m[1]+str(task['defense']),content,flags=re.M)
-            argsfile.write_text(content)
-            env=dict(task['env'],ORB_SLAM_ARGS=str(argsfile))
-            log(f'开始 {task["scene"]}/{task["algorithm"]}/{task["sensor_mode"]}/{task["round"]}/defense_{task["defense"]} '
-                f'对齐={task["evo_alignment"]} 轨迹={task["trajectory_kind"]} '
-                f'程序={task["executable"]} 相机={task["camera"]}')
-            evaluate_task(cfg,task,folder,state,expected,assoc,env)
-        except KeyboardInterrupt:
-            state.update(status='中断',reason='手动中断；再次启动会续跑')
-            atomic_json(path,state);rows=export_tables(output, counts);print_rmse_summary(rows, log, counts)
-            log('已保存进度，退出。');return 130
-        except Exception as exc:
-            errors+=1
-            state.update(status='评估异常' if state.get('phase')=='slam_done' else '运行异常',reason=str(exc),rmse_m='')
-        atomic_json(path,state)
-        export_tables(output, counts)
-        log(f'{state["status"]}: {state["reason"] or state["rmse_m"]}')
-    rows=export_tables(output, counts)
-    print_rmse_summary(rows, log, counts)
-    log(f'本次结束：{errors} 个异常任务（再次执行将重试），表格 {output/"tables"}')
-    return 1 if errors else 0
+            outcomes = run_tasks(tasks,
+                lambda task: execute_task(cfg, task, output, template, log, controller),
+                max_workers=concurrency, controller=controller,
+                resource_key=task_resource_key, on_complete=completed)
+            controller.raise_if_stopped()
+            errors = sum(result or 0 for result in outcomes)
+            rows=export_tables(output, counts)
+            print_rmse_summary(rows, log, counts)
+            controller.raise_if_stopped()
+            log(f'本次结束：{errors} 个异常任务（再次执行将重试），表格 {output/"tables"}')
+            return 1 if errors else 0
+        except (BatchInterrupted, KeyboardInterrupt):
+            controller.cancel()
+            rows=export_tables(output, counts);print_rmse_summary(rows, log, counts)
+            log('已停止子进程并保存进度，退出。')
+            return 130
+    finally:
+        try:
+            controller.cancel()
+        finally:
+            BATCH_CONTROL, BATCH_LOCK_FD = None, None
+            signal.signal(signal.SIGTERM, previous_term)
+            signal.signal(signal.SIGINT, previous_int)
+            lock.close()
 
 
 if __name__=='__main__':

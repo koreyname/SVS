@@ -92,3 +92,6 @@ my_settings.txt
 borrar/*
 
 */ExecMean.txt
+
+# Keep test directories local, including those reopened by !*/ above.
+**/tests/

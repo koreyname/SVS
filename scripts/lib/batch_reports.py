@@ -109,7 +109,9 @@ def rmse_change(delta):
 def normalize_result(row):
     """Copy saved metadata, preserving unknown historical alignment and sampling."""
     row = dict(row)
-    row.setdefault('evaluation_protocol', 'nearest_timestamp_v1')
+    # Only completed legacy evaluations establish the old protocol. A run that
+    # never reached evaluation has no protocol to conflict with successful runs.
+    row.setdefault('evaluation_protocol', 'nearest_timestamp_v1' if row.get('status') == '成功' else '')
     if not row.get('sensor_mode'):
         row['sensor_mode'] = {'rgbd': 'rgbd', 'kitti': 'stereo'}.get(row.get('input_mode'), LEGACY_UNKNOWN)
     for field in ('evo_alignment', 'trajectory_kind'):
@@ -249,12 +251,13 @@ def compare_rounds(items, expected_runs=EXPECTED_RUNS, *, baseline_evaluation=Tr
             row[prefix+'_reason'] = source.get('reason', '')
             row[prefix+'_log'] = source.get('log', '')
         off, on = row['off_status'], row['on_status']
-        if off == '定位丢失' and on == '成功':
-            row['comparison'] = '恢复定位'
-        elif off == '成功' and on == '定位丢失':
-            row['comparison'] = '防御后定位丢失'
-        elif off == on == '定位丢失':
-            row['comparison'] = '均定位丢失'
+        failures = {'定位丢失', '初始化失败'}
+        if off in failures and on == '成功':
+            row['comparison'] = '防御后初始化成功' if off == '初始化失败' else '恢复定位'
+        elif off == '成功' and on in failures:
+            row['comparison'] = '防御后' + on
+        elif off in failures and on in failures:
+            row['comparison'] = '均' + off if off == on else '均定位失败'
         elif off == on == '成功':
             before, after = successful_rmse(row, 'off'), successful_rmse(row, 'on')
             if before is None or after is None:
