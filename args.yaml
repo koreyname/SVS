@@ -40,7 +40,7 @@
 #   patch_defense.descriptor_high_quantile: 0.8868
 #   patch_defense.orientation_quantile: 0.1708
 
-use_patch_defense: 1
+use_patch_defense: 0
 
 patch_defense:
   enable_risk_mask: 1

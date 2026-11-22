@@ -1,14 +1,24 @@
-# ORB-SLAM2 单目 / RGB-D 干净及攻击序列批量实验；自动 EVO 对齐 + CSV/Excel。
+# ORB-SLAM2 单目 / RGB-D 指定组合重跑及 meeting 攻击序列实验；自动 EVO 对齐 + CSV/Excel。
 # 所有相对路径均相对于本文件；input_mode 表示目录布局，相机模式由 executable 选择。
-# 数据：Origin/{hallway,meeting,parking}/tum 的 3 个干净序列，
-# 加上 Attack/hallway/{01,02,03} 与 Attack/parking/{01,02,03}，共 9 个序列。
-# 仅运行 ORBSLAM2：9 个序列 × 2 种模式 × 5 次 × SVS OFF/ON = 180 个任务。
+# 重跑依据：result/batch_orbslam2_mono_rgbd_attack_hallway_parking/tables/rmse_all.xlsx
+# 的“重复运行汇总”中 metric=rmse 的红色及 INSUFFICIENT_DATA 组合（2026-11-22）。
+# 红色 2 组：hallway_clean/mono、parking_clean/rgbd。
+# 数据不足 8 组：hallway_attack_01/mono、hallway_attack_02/rgbd、
+# hallway_attack_03/mono+rgbd、parking_clean/mono、parking_attack_{01,02,03}/mono。
+# 另有 GT 来源变化 1 组：parking_attack_03/rgbd 的旧 GT 摘要与当前 cam_gt.txt 不一致。
+# 以上 11 组完整重跑 OFF/ON 各 5 次；其他已有组合不在本轮运行。
+# 新增 Attack/meeting/{01,02,03}/tum，单目及 RGB-D 共 6 组，GT 使用各序列 cam_gt.txt。
+# 仅运行 ORBSLAM2：(11 个重跑组合 + 6 个新增组合) × 5 次 × SVS OFF/ON = 170 次。
+# parking_attack_03 的参考 GT 已按现有 full.bag 的 /odom + TF 重新生成，与 tum 使用相同 Bag 记录时间。
 # 每个序列、每种模式分别汇总 OFF/ON 五次运行的 APE RMSE 中位数并比较；不足五次有效结果会注明。
 # 单目采用 Sim(3) 对齐，RGB-D 采用 SE(3) 对齐。
 # 干净 GT 位于 Origin/<场景>/cam_gt.txt；攻击 GT 位于各序列目录的 cam_gt.txt。
 # 同场景共用 Origin/<场景>/tum/orbslam2.yaml 标定。
-# 使用独立结果目录和 batch_args.yaml，避免与 DynaSLAM 掩码预生成结果混用。
-# 其他算法保留配置，但 runs 为 0；正式全算法配置保留在 batch_experiments_bak.yaml。
+# 写回原结果目录：保留未重跑组合，新结果自动汇总到原 tables/rmse_all.xlsx。
+# 本轮 110 条旧运行记录及原表已备份到结果目录下的：
+# archive_before_rerun_20261122_105533/（runs/ 为旧运行，tables/ 为原表）。
+# 归档不参与新汇总；再次启动会续跑本轮任务，使用 batch_args.yaml 参数模板。
+# 其他算法保留配置，但 runs 为 0。
 # 修改 datasets 及各算法 runs 即可；0 表示不运行该组合。
 output_dir: ../result/batch_orbslam2_mono_rgbd_attack_hallway_parking
 args_yaml: batch_args.yaml  # 独立防御参数模板
@@ -101,7 +111,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Origin/hallway/tum
     scene: hallway_clean
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 0}  # 单目标红；RGB-D 已完整且未标红。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Origin/hallway/cam_gt.txt
@@ -122,12 +132,12 @@ datasets:
       ORBSLAM2: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
       ORBSLAM3: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam3.yaml
       DynaSLAM: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
-    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+    runs: {ORBSLAM2: 0, ORBSLAM3: 0, DynaSLAM: 0}  # 两种模式均已完整且未标红，本轮不运行。
 
   - path: /home/korey/my_work/datasets/SLAM/Origin/parking/tum
     scene: parking_clean
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 1}  # 单目数据不足；RGB-D 标红。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Origin/parking/cam_gt.txt
@@ -140,7 +150,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Attack/hallway/01/tum
     scene: hallway_attack_01
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 0}  # 单目数据不足。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Attack/hallway/01/cam_gt.txt
@@ -153,7 +163,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Attack/hallway/02/tum
     scene: hallway_attack_02
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 0, stereo: 0, rgbd: 1}  # RGB-D 数据不足。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Attack/hallway/02/cam_gt.txt
@@ -166,7 +176,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Attack/hallway/03/tum
     scene: hallway_attack_03
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 1}  # 两种模式均数据不足。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Attack/hallway/03/cam_gt.txt
@@ -179,7 +189,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Attack/parking/01/tum
     scene: parking_attack_01
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 0}  # 单目数据不足。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Attack/parking/01/cam_gt.txt
@@ -192,7 +202,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Attack/parking/02/tum
     scene: parking_attack_02
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 0}  # 单目数据不足。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Attack/parking/02/cam_gt.txt
@@ -205,7 +215,7 @@ datasets:
   - path: /home/korey/my_work/datasets/SLAM/Attack/parking/03/tum
     scene: parking_attack_03
     input_mode: rgbd
-    modes: {mono: 1, stereo: 0, rgbd: 1}
+    modes: {mono: 1, stereo: 0, rgbd: 1}  # 两种模式均重跑，参考 GT 已从对应 Bag 重新生成。
     gt_format: tum
     trajectory_format: tum
     gt: /home/korey/my_work/datasets/SLAM/Attack/parking/03/cam_gt.txt
@@ -213,4 +223,43 @@ datasets:
       ORBSLAM2: /home/korey/my_work/datasets/SLAM/Origin/parking/tum/orbslam2.yaml
       ORBSLAM3: /home/korey/my_work/datasets/SLAM/Origin/parking/tum/orbslam3.yaml
       DynaSLAM: /home/korey/my_work/datasets/SLAM/Origin/parking/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+
+  - path: /home/korey/my_work/datasets/SLAM/Attack/meeting/01/tum
+    scene: meeting_attack_01
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Attack/meeting/01/cam_gt.txt
+    camera:
+      ORBSLAM2: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
+      ORBSLAM3: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam3.yaml
+      DynaSLAM: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+
+  - path: /home/korey/my_work/datasets/SLAM/Attack/meeting/02/tum
+    scene: meeting_attack_02
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Attack/meeting/02/cam_gt.txt
+    camera:
+      ORBSLAM2: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
+      ORBSLAM3: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam3.yaml
+      DynaSLAM: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
+    runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}
+
+  - path: /home/korey/my_work/datasets/SLAM/Attack/meeting/03/tum
+    scene: meeting_attack_03
+    input_mode: rgbd
+    modes: {mono: 1, stereo: 0, rgbd: 1}
+    gt_format: tum
+    trajectory_format: tum
+    gt: /home/korey/my_work/datasets/SLAM/Attack/meeting/03/cam_gt.txt
+    camera:
+      ORBSLAM2: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
+      ORBSLAM3: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam3.yaml
+      DynaSLAM: /home/korey/my_work/datasets/SLAM/Origin/meeting/tum/orbslam2.yaml
     runs: {ORBSLAM2: 5, ORBSLAM3: 0, DynaSLAM: 0}

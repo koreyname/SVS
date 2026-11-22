@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.kaggle.com/ccs2467/datasets">📦 Datasets</a> <span></span> <a href="https://www.youtube.com/@ccs2467">🎬 Vedio</a>
+  <a href="https://www.kaggle.com/ccs2467/datasets">📦 Datasets</a> <span></span> <a href="https://www.youtube.com/@slam_svs">🎬 Vedio</a>
 </p>
 
 ## 🔥 Overview
