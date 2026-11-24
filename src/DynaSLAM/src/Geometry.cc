@@ -264,6 +264,11 @@ vector<Geometry::DynKeyPoint> Geometry::ExtractDynPoints(const vector<ORB_SLAM2:
             }
         }
 
+        // All points can fall outside the projection depth limit. An empty
+        // column range loses its matrix shape and cannot be passed to gemm.
+        if(h == 0)
+            return {};
+
         matProjDepth = __matProjDepth.colRange(0,h);
         vMPCurrentFrame = _vMPCurrentFrame.colRange(0,h);
         vAllMatRefFrame = _vAllMatRefFrame.rowRange(0,h);

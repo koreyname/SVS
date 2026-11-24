@@ -30,6 +30,7 @@
 #include"Map.h"
 #include"Initializer.h"
 #include"PatchDefense.h"
+#include "WeightVisualization.h"
 
 #include"Optimizer.h"
 #include"PnPsolver.h"
@@ -213,7 +214,6 @@ cv::Mat Tracking::GrabImageStereo(const cv::Mat &imRectLeft, const cv::Mat &imRe
     {
         mpPatchDefense->ProcessFrame(mCurrentFrame, mImGray);
         UpdateRiskVisualization(mCurrentFrame);
-        UpdateRiskMaskVisualization();
     }
     else
     {
@@ -225,6 +225,7 @@ cv::Mat Tracking::GrabImageStereo(const cv::Mat &imRectLeft, const cv::Mat &imRe
         mbRiskMaskReady = false;
     }
 
+    UpdateRiskMaskVisualization();
     Track();
 
     return mCurrentFrame.mTcw.clone();
@@ -259,7 +260,6 @@ cv::Mat Tracking::GrabImageRGBD(const cv::Mat &imRGB,const cv::Mat &imD, const d
     {
         mpPatchDefense->ProcessFrame(mCurrentFrame, mImGray);
         UpdateRiskVisualization(mCurrentFrame);
-        UpdateRiskMaskVisualization();
     }
     else
     {
@@ -271,6 +271,7 @@ cv::Mat Tracking::GrabImageRGBD(const cv::Mat &imRGB,const cv::Mat &imD, const d
         mbRiskMaskReady = false;
     }
 
+    UpdateRiskMaskVisualization();
     Track();
 
     return mCurrentFrame.mTcw.clone();
@@ -304,7 +305,6 @@ cv::Mat Tracking::GrabImageMonocular(const cv::Mat &im, const double &timestamp)
     {
         mpPatchDefense->ProcessFrame(mCurrentFrame, mImGray);
         UpdateRiskVisualization(mCurrentFrame);
-        UpdateRiskMaskVisualization();
     }
     else
     {
@@ -316,6 +316,7 @@ cv::Mat Tracking::GrabImageMonocular(const cv::Mat &im, const double &timestamp)
         mbRiskMaskReady = false;
     }
 
+    UpdateRiskMaskVisualization();
     Track();
 
     return mCurrentFrame.mTcw.clone();
@@ -1807,7 +1808,7 @@ void Tracking::UpdateRiskVisualization(const Frame &frame)
 
 void Tracking::UpdateRiskMaskVisualization()
 {
-    if(!mpPatchDefense || !mbUsePatchDefense)
+    if(!mpPatchDefense || !mbUsePatchDefense || mImGray.empty())
     {
         std::lock_guard<std::mutex> lock(mMutexRiskMask);
         mLastRiskMaskImage.release();
@@ -1815,28 +1816,12 @@ void Tracking::UpdateRiskMaskVisualization()
         return;
     }
 
-    cv::Mat riskMask;
-    if(!mpPatchDefense->GetRiskMask(riskMask) || riskMask.empty())
-    {
-        std::lock_guard<std::mutex> lock(mMutexRiskMask);
-        mLastRiskMaskImage.release();
-        mbRiskMaskReady = false;
-        return;
-    }
-
-    cv::Mat vis(riskMask.size(), CV_8UC3);
-    for(int y=0; y<riskMask.rows; ++y)
-    {
-        const float* row = riskMask.ptr<float>(y);
-        cv::Vec3b* out = vis.ptr<cv::Vec3b>(y);
-        for(int x=0; x<riskMask.cols; ++x)
-        {
-            float r = std::min(std::max(row[x], 0.f), 1.f);
-            const uchar red = static_cast<uchar>(255.f * r);
-            const uchar green = static_cast<uchar>(255.f * (1.f - r));
-            out[x] = cv::Vec3b(0, green, red);
-        }
-    }
+    // Use the exact weights shown in risk_weight, after candidate gating,
+    // octave sampling and temporal fusion. Raw pixel risks are not feature decisions.
+    cv::Mat vis = DrawWeightMask(mImGray.size(), mCurrentFrame.mvKeysUn,
+                                mCurrentFrame.mvPatchWeights,
+                                mPatchConfig.grid_size,
+                                mPatchConfig.safe_weight_threshold);
 
     {
         std::lock_guard<std::mutex> lock(mMutexRiskMask);

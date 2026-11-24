@@ -64,6 +64,7 @@ src/Initializer.cc
 src/Viewer.cc
 src/PatchDefense.cc
 src/MotionGuard.cc
+src/WeightVisualization.cc
 )
 
 target_link_libraries(${PROJECT_NAME}

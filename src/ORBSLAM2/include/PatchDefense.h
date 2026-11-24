@@ -163,6 +163,7 @@ private:
     void ComputeLocalStatistics(Frame &frame);
     void ComputeTemporalWeights(Frame &frame);
     void CombineWeights(Frame &frame);
+    float CombineWeight(float risk, float temporalWeight) const;
 
     float SampleRiskAt(const Frame &frame, size_t idx, int octave) const;
     void EnsureTemporalBuffers();

@@ -138,15 +138,17 @@ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer,
             mDepthMapFactor = 1.0f/mDepthMapFactor;
     }
 
-    // Use the full RGB-D geometry pipeline by default. Explicit camera settings
-    // can disable individual stages; DYNA_SLAM_FULL_MODE=1 forces all stages on.
+    // RGB-D uses the full pipeline by default. The fast override skips geometry,
+    // pretracking and inpainting while the entry point still supplies semantic masks.
+    const char* fastModeEnv = std::getenv("DYNA_SLAM_FAST_MODE");
+    const bool fastMode = mSensor == System::RGBD && fastModeEnv && std::string(fastModeEnv) == "1";
     const char* fullModeEnv = std::getenv("DYNA_SLAM_FULL_MODE");
-    const bool fullMode = (fullModeEnv && std::string(fullModeEnv) == "1");
-    if(fullMode)
+    const bool fullMode = !fastMode && fullModeEnv && std::string(fullModeEnv) == "1";
+    if(fastMode || fullMode)
     {
-        mbEnableDynaGeometry = true;
-        mbEnableDynaLightTrack = true;
-        mbEnableDynaInpaint = true;
+        mbEnableDynaGeometry = fullMode;
+        mbEnableDynaLightTrack = fullMode;
+        mbEnableDynaInpaint = fullMode;
     }
     else
     {
@@ -173,7 +175,9 @@ Tracking::Tracking(System *pSys, ORBVocabulary* pVoc, FrameDrawer *pFrameDrawer,
         cout << "- Dyna geometry: " << (mbEnableDynaGeometry ? "ON" : "OFF")
              << ", pretrack: " << (mbEnableDynaLightTrack ? "ON" : "OFF")
              << ", inpaint: " << (mbEnableDynaInpaint ? "ON" : "OFF") << endl;
-        if(fullMode)
+        if(fastMode)
+            cout << "- DYNA_SLAM_FAST_MODE=1 detected, using semantic masks without RGB-D geometry." << endl;
+        else if(fullMode)
             cout << "- DYNA_SLAM_FULL_MODE=1 detected, using full DynaSLAM geometry pipeline." << endl;
     }
     else

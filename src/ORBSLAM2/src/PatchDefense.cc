@@ -621,12 +621,16 @@ void PatchDefense::ComputeRiskMaps(const cv::Mat &gray, const std::vector<uint8_
                     const int bin = Clamp(static_cast<int>(row[x]/binWidth),0,bins-1);
                     hist[bin]++;
                     const float mag = magRow[x];
+                    // A zero gradient has no direction evidence. Adding epsilon
+                    // to its bin falsely makes flat cells maximally concentrated.
+                    if(mag <= kEps)
+                        continue;
                     const float theta = angRow[x];
                     float normalized = (theta + CV_PI) / (2.0f * CV_PI);
                     normalized = Clamp(normalized, 0.f, 0.999999f);
                     int obin = Clamp(static_cast<int>(normalized * orientBins), 0, orientBins-1);
-                    orientHist[obin] += mag + kEps;
-                    orientTotal += mag + kEps;
+                    orientHist[obin] += mag;
+                    orientTotal += mag;
                 }
             }
             float entropy = 0.f;
@@ -638,14 +642,15 @@ void PatchDefense::ComputeRiskMaps(const cv::Mat &gray, const std::vector<uint8_
                 entropy -= p * std::log(std::max(p, kEps));
             }
             float maxProb = 1.f/static_cast<float>(orientBins);
-            if(orientTotal>0)
+            if(orientTotal>kEps)
             {
                 for(float v : orientHist)
                     maxProb = std::max(maxProb, v/orientTotal);
             }
             const float C = orientBins * maxProb;
             entropyGrid[idx] = entropy;
-            orientScore[idx] = std::max(C - mConfig.orientation_threshold, 0.f);
+            orientScore[idx] = orientTotal > kEps ?
+                std::max(C - mConfig.orientation_threshold, 0.f) : 0.f;
         }
     }
 
@@ -1162,41 +1167,47 @@ void PatchDefense::ComputeTemporalWeights(Frame &frame)
     }
 }
 
+float PatchDefense::CombineWeight(float risk, float temporalWeight) const
+{
+    float wMask = mConfig.enable_risk_mask ? (1.f - risk) : 1.f;
+    if(mConfig.enable_risk_mask)
+    {
+        const float rScaled = Clamp(mConfig.k_risk_mask * risk, 0.f, 1.f);
+        wMask = 1.f - rScaled;
+    }
+    wMask = Clamp(wMask * mConfig.k_mask_weight, 0.f, 1.f);
+
+    const float wTemp = temporalWeight;
+
+    const float wm = std::max(0.f, mConfig.weight_mask);
+    const float wt = std::max(0.f, mConfig.weight_temp);
+    const float sumGlobalW = wm + wt;
+    float wRaw;
+    if(sumGlobalW > 0.f)
+    {
+        wRaw = 1.f;
+        if(wm > 0.f)
+            wRaw *= std::pow(Clamp(wMask, 0.f, 1.f), wm / sumGlobalW);
+        if(wt > 0.f)
+            wRaw *= std::pow(Clamp(wTemp, 0.f, 1.f), wt / sumGlobalW);
+    }
+    else
+    {
+        wRaw = wMask * wTemp;
+    }
+    float wFinal = std::max(wRaw, mConfig.w_min);
+    return Clamp(wFinal, mConfig.w_min, 1.f);
+}
+
 void PatchDefense::CombineWeights(Frame &frame)
 {
     int safeCount = 0;
     for(int i=0; i<frame.N; ++i)
     {
-        float wMask = mConfig.enable_risk_mask ? (1.f - frame.mvPatchRisk[i]) : 1.f;
-        if(mConfig.enable_risk_mask)
-        {
-            const float rScaled = Clamp(mConfig.k_risk_mask * frame.mvPatchRisk[i], 0.f, 1.f);
-            wMask = 1.f - rScaled;
-        }
-        wMask = Clamp(wMask * mConfig.k_mask_weight, 0.f, 1.f);
-
         float wTemp = 1.f;
         if(mConfig.enable_temporal_consistency && i < static_cast<int>(mTemporalWeights.size()))
             wTemp = Clamp(mTemporalWeights[i] * mConfig.k_temp_weight, 0.f, 1.f);
-
-        const float wm = std::max(0.f, mConfig.weight_mask);
-        const float wt = std::max(0.f, mConfig.weight_temp);
-        const float sumGlobalW = wm + wt;
-        float wRaw;
-        if(sumGlobalW > 0.f)
-        {
-            wRaw = 1.f;
-            if(wm > 0.f)
-                wRaw *= std::pow(Clamp(wMask, 0.f, 1.f), wm / sumGlobalW);
-            if(wt > 0.f)
-                wRaw *= std::pow(Clamp(wTemp, 0.f, 1.f), wt / sumGlobalW);
-        }
-        else
-        {
-            wRaw = wMask * wTemp;
-        }
-        float wFinal = std::max(wRaw, mConfig.w_min);
-        frame.mvPatchWeights[i] = Clamp(wFinal, mConfig.w_min, 1.f);
+        frame.mvPatchWeights[i] = CombineWeight(frame.mvPatchRisk[i], wTemp);
         if(frame.mvPatchWeights[i] > mConfig.safe_weight_threshold)
         {
             safeCount++;

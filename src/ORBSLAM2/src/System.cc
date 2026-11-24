@@ -54,7 +54,9 @@ void ReportTrackingState(const double timestamp, const int state)
 }
 
 System::System(const string &strVocFile, const string &strSettingsFile, const eSensor sensor,
-               const bool bUseViewer):mSensor(sensor), mpViewer(static_cast<Viewer*>(NULL)), mbReset(false),mbActivateLocalizationMode(false),
+               const bool bUseViewer):mSensor(sensor), mpViewer(nullptr),
+        mptLocalMapping(nullptr), mptLoopClosing(nullptr), mptViewer(nullptr),
+        mbReset(false),mbActivateLocalizationMode(false),
         mbDeactivateLocalizationMode(false)
 {
     // Output welcome message

@@ -18,6 +18,7 @@
 
 
 #include "Tracking.h"
+#include "../../common/BatchTrackingLog.h"
 
 #include "ORBmatcher.h"
 #include "FrameDrawer.h"
@@ -2199,8 +2200,13 @@ void Tracking::Track()
                         {
                             mpSystem->ResetActiveMap();
                             Verbose::PrintMess("Reseting current map...", Verbose::VERBOSITY_NORMAL);
-                        }else
+                        }
+                        else
+                        {
+                            if(mSensor == System::RGBD)
+                                BatchTracking::Record("[Tracking] restart_after_loss");
                             CreateMapInAtlas();
+                        }
 
                         if(mpLastKeyFrame)
                             mpLastKeyFrame = static_cast<KeyFrame*>(NULL);
@@ -2476,6 +2482,8 @@ void Tracking::Track()
 
             if(!useOrbSlam2LostPolicy)
             {
+                if(mSensor == System::RGBD)
+                    BatchTracking::Record("[Tracking] restart_after_loss");
                 CreateMapInAtlas();
                 return;
             }
@@ -2502,6 +2510,8 @@ void Tracking::Track()
 
     if(mState==OK || mState==RECENTLY_LOST)
     {
+        const bool lostForExport = mSensor == System::RGBD && BatchTracking::Enabled() &&
+                                   mState == RECENTLY_LOST;
         // Store frame pose information to retrieve the complete camera trajectory afterwards.
         if(mCurrentFrame.isSet())
         {
@@ -2509,7 +2519,7 @@ void Tracking::Track()
             mlRelativeFramePoses.push_back(Tcr_);
             mlpReferences.push_back(mCurrentFrame.mpReferenceKF);
             mlFrameTimes.push_back(mCurrentFrame.mTimeStamp);
-            mlbLost.push_back(mState==LOST);
+            mlbLost.push_back(lostForExport);
         }
         else
         {
@@ -2517,7 +2527,7 @@ void Tracking::Track()
             mlRelativeFramePoses.push_back(mlRelativeFramePoses.back());
             mlpReferences.push_back(mlpReferences.back());
             mlFrameTimes.push_back(mlFrameTimes.back());
-            mlbLost.push_back(mState==LOST);
+            mlbLost.push_back(lostForExport);
         }
 
     }

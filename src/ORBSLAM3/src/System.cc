@@ -20,6 +20,9 @@
 
 #include "System.h"
 #include "Converter.h"
+#include "../../common/BatchTrackingLog.h"
+#include <limits>
+#include <set>
 #include <thread>
 #include <pangolin/pangolin.h>
 #include <iomanip>
@@ -43,6 +46,9 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
     mSensor(sensor), mpViewer(static_cast<Viewer*>(NULL)), mbReset(false), mbResetActiveMap(false),
     mbActivateLocalizationMode(false), mbDeactivateLocalizationMode(false), mbShutDown(false)
 {
+    if(mSensor == RGBD)
+        BatchTracking::Record("[Tracking] state_reporting=2");
+
     // Output welcome message
     cout << endl <<
     "ORB-SLAM3 Copyright (C) 2017-2020 Carlos Campos, Richard Elvira, Juan J. Gómez, José M.M. Montiel and Juan D. Tardós, University of Zaragoza." << endl <<
@@ -379,12 +385,16 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
         if(mbReset)
         {
             mpTracker->Reset();
+            if(mSensor == RGBD)
+                BatchTracking::Record("System Reseting");
             mbReset = false;
             mbResetActiveMap = false;
         }
         else if(mbResetActiveMap)
         {
             mpTracker->ResetActiveMap();
+            if(mSensor == RGBD)
+                BatchTracking::Record("Active map Reseting");
             mbResetActiveMap = false;
         }
     }
@@ -399,6 +409,20 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    if(mSensor == RGBD && BatchTracking::Enabled())
+    {
+        const char* state = "UNKNOWN";
+        switch(mTrackingState)
+        {
+            case Tracking::NO_IMAGES_YET: state = "NO_IMAGES_YET"; break;
+            case Tracking::NOT_INITIALIZED: state = "NOT_INITIALIZED"; break;
+            case Tracking::OK: state = "OK"; break;
+            case Tracking::RECENTLY_LOST: state = "RECENTLY_LOST"; break;
+            case Tracking::LOST: state = "LOST"; break;
+            case Tracking::OK_KLT: state = "OK_KLT"; break;
+        }
+        BatchTracking::Timestamp("frame", timestamp, std::string(" state=") + state);
+    }
     return Tcw;
 }
 
@@ -594,11 +618,14 @@ void System::SaveTrajectoryTUM(const string &filename)
         return;
     }
 
+    const bool recordExport = mSensor == RGBD && BatchTracking::Enabled();
     vector<KeyFrame*> vpKFs = mpAtlas->GetAllKeyFrames();
     sort(vpKFs.begin(),vpKFs.end(),KeyFrame::lId);
     if(vpKFs.empty())
     {
         cerr << "WARNING: SaveTrajectoryTUM: no keyframes in atlas, trajectory will not be saved." << endl;
+        if(recordExport)
+            BatchTracking::Record("[Tracking] export maps=0");
         return;
     }
 
@@ -619,10 +646,13 @@ void System::SaveTrajectoryTUM(const string &filename)
     list<ORB_SLAM3::KeyFrame*>::iterator lRit = mpTracker->mlpReferences.begin();
     list<double>::iterator lT = mpTracker->mlFrameTimes.begin();
     list<bool>::iterator lbL = mpTracker->mlbLost.begin();
+    double previousTimestamp = std::numeric_limits<double>::quiet_NaN();
+    std::set<Map*> exportedMaps;
     for(list<Sophus::SE3f>::iterator lit=mpTracker->mlRelativeFramePoses.begin(),
         lend=mpTracker->mlRelativeFramePoses.end();lit!=lend;lit++, lRit++, lT++, lbL++)
     {
-        if(*lbL)
+        // The tracker can cache the previous pose again during RECENTLY_LOST.
+        if(*lbL || (recordExport && *lT == previousTimestamp))
             continue;
 
         KeyFrame* pKF = *lRit;
@@ -644,9 +674,17 @@ void System::SaveTrajectoryTUM(const string &filename)
         Eigen::Vector3f twc = Twc.translation();
         Eigen::Quaternionf q = Twc.unit_quaternion();
 
+        if(recordExport)
+        {
+            previousTimestamp = *lT;
+            exportedMaps.insert(pKF->GetMap());
+            BatchTracking::Timestamp("export", *lT);
+        }
         f << setprecision(6) << *lT << " " <<  setprecision(9) << twc(0) << " " << twc(1) << " " << twc(2) << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << endl;
     }
     f.close();
+    if(recordExport)
+        BatchTracking::Record("[Tracking] export maps=" + std::to_string(exportedMaps.size()));
     // cout << endl << "trajectory saved!" << endl;
 }
 

@@ -10,6 +10,7 @@
 
 #include "System.h"
 #include "Converter.h"
+#include "../../common/BatchTrackingLog.h"
 #include <unistd.h>
 #include <thread>
 #include <pangolin/pangolin.h>
@@ -18,10 +19,31 @@
 namespace ORB_SLAM2
 {
 
+namespace
+{
+void ReportRGBDTracking(double timestamp, int state)
+{
+    if(!BatchTracking::Enabled())
+        return;
+    const char* name = "UNKNOWN";
+    switch(state)
+    {
+        case Tracking::NO_IMAGES_YET: name = "NO_IMAGES_YET"; break;
+        case Tracking::NOT_INITIALIZED: name = "NOT_INITIALIZED"; break;
+        case Tracking::OK: name = "OK"; break;
+        case Tracking::LOST: name = "LOST"; break;
+    }
+    BatchTracking::Timestamp("frame", timestamp, std::string(" state=") + name);
+}
+}
+
 System::System(const string &strVocFile, const string &strSettingsFile, const eSensor sensor,
                const bool bUseViewer):mSensor(sensor), mpViewer(static_cast<Viewer*>(NULL)), mbReset(false),mbActivateLocalizationMode(false),
         mbDeactivateLocalizationMode(false)
 {
+    if(mSensor == RGBD)
+        BatchTracking::Record("[Tracking] state_reporting=2");
+
     // Output welcome message
     cout << endl <<
     "DynaSLAM Copyright (C) 2018 Berta Bescos, University of Zaragoza." << endl << endl;
@@ -196,6 +218,7 @@ cv::Mat System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, cv::Mat &m
     if(mbReset)
     {
         mpTracker->Reset();
+        BatchTracking::Record("System Reseting");
         mbReset = false;
     }
     }
@@ -206,6 +229,7 @@ cv::Mat System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, cv::Mat &m
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    ReportRGBDTracking(timestamp, mTrackingState);
     return Tcw;
 }
 
@@ -248,6 +272,7 @@ cv::Mat System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, cv::Mat &m
     if(mbReset)
     {
         mpTracker->Reset();
+        BatchTracking::Record("System Reseting");
         mbReset = false;
     }
     }
@@ -258,6 +283,7 @@ cv::Mat System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, cv::Mat &m
     mTrackingState = mpTracker->mState;
     mTrackedMapPoints = mpTracker->mCurrentFrame.mvpMapPoints;
     mTrackedKeyPointsUn = mpTracker->mCurrentFrame.mvKeysUn;
+    ReportRGBDTracking(timestamp, mTrackingState);
     return Tcw;
 }
 
@@ -395,6 +421,12 @@ void System::SaveTrajectoryTUM(const string &filename)
 
     vector<KeyFrame*> vpKFs = mpMap->GetAllKeyFrames();
     sort(vpKFs.begin(),vpKFs.end(),KeyFrame::lId);
+
+    if(vpKFs.empty())
+    {
+        cerr << "WARNING: SaveTrajectoryTUM: no keyframes in map." << endl;
+        return;
+    }
 
     // Transform all keyframes so that the first keyframe is at the origin.
     // After a loop closure the first keyframe might not be at the origin.
