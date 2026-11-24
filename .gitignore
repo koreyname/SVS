@@ -1,11 +1,11 @@
-# Git allowlist: source, public scripts, README, and runtime parameters.
+# Git allowlist: source, README, and runtime parameters.
 # Keep this rule file tracked; all other root paths stay local.
 /*
 !/.gitignore
 !/src/
-!/scripts/
 !/README.md
 !/args.yaml
+/scripts/
 
 # ============================================================
 # src 内部编译目录
